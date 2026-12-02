@@ -278,6 +278,7 @@ folder `training_runs/<format>_<time>/` next to the dataset (command, config, `t
 relay-d-train --folder ~/lfd_recordings/2026-10-23_10-00-00_Robomimic --epochs 200          # robomimic
 relay-d-train --folder <folder> --format lerobot --policy act --steps 50000 \
               --python ~/venvs/lerobot/bin/python --extra=--log_freq=50                       # LeRobot
+relay-d-train --folder <folder> --augment      # random image augmentation while training
 relay-d-train --folder <folder> --dry-run      # print the command only
 relay-d-train --folder <folder> --list         # runs of this folder (also --stop <run>)
 ```
@@ -290,6 +291,10 @@ environment: `pip install 'lerobot[training]'` (plus `'lerobot[diffusion]'` for 
 need at least one camera in the dataset. Policies: robomimic `bc_rnn_gmm`, `bc_transformer_gmm`, `diffusion_policy`; LeRobot `act`,
 `diffusion` (trained from scratch) and `smolvla`. The policy is chosen only here (`--policy`; robomimic default `bc_rnn_gmm`, or the
 `robomimic_config.json` an older Post-process saved in the folder). Anything else goes in "Extra arguments".
+**Augment images** (`--augment`, or the Train tab checkbox) changes the camera images at random at each training step, so a policy
+copes with small differences (light, framing) with fewer demos: robomimic takes a random crop of 90% of each image (a centre crop when
+the policy runs) and changes its colours a little (brightness, contrast, saturation, hue, with LeRobot's default ranges); LeRobot
+applies its image transforms (colour, sharpness, small shift / rotation). The dataset is not changed.
 
 **SmolVLA** is a small vision-language-action model (about 450M parameters) pretrained on many community robot datasets: Relay-D
 fine-tunes it from `lerobot/smolvla_base` instead of training from zero, so it usually needs fewer demos. It follows the dataset's task

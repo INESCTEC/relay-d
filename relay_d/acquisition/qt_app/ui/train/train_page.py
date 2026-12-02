@@ -11,6 +11,7 @@ import time
 from PyQt5.QtCore import Qt, QTimer, QUrl
 from PyQt5.QtGui import QDesktopServices
 from PyQt5.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QDoubleSpinBox,
     QFileDialog,
@@ -91,6 +92,13 @@ class TrainPage:
         lay.addLayout(self.form)
         self.label_hint = QLabel("")
         lay.addWidget(self.label_hint)
+        self.check_augment = QCheckBox("Augment images while training")
+        self.check_augment.setToolTip(
+            "Random changes to the camera images at each training step, so the policy needs fewer demos to cope with small\n"
+            "differences. robomimic: random crop of 90% of each image (centre crop when the policy runs) and colour changes.\n"
+            "LeRobot: colour, sharpness and small shift / rotation. The dataset is not changed."
+        )
+        lay.addWidget(self.check_augment)
         self.edit_extra = QLineEdit()
         self.edit_extra.setPlaceholderText("Extra arguments, added to the training command as written")
         lay.addWidget(self.edit_extra)
@@ -305,7 +313,7 @@ class TrainPage:
             self.btn_setup_env.setText(f"{'Use' if ready else 'Set up'} {ds.format} environment")
         # What was checked is what starts: no changing the dataset, policy, parameters or Python meanwhile.
         inputs = [self.btn_folder, self.combo_dataset, self.combo_policy, self.edit_python,
-                  self.btn_browse_python, self.edit_extra]
+                  self.btn_browse_python, self.edit_extra, self.check_augment]
         for widget in inputs + [w for w, _label in self._param_widgets.values()]:
             widget.setEnabled(idle)
 
@@ -397,7 +405,7 @@ class TrainPage:
         self._save_python()
         # The job is built now, from what is on screen at the click, and that is what gets checked and started.
         job = launcher.TrainJob(ds, self.edit_python.text().strip() or sys.executable, self._policy(),
-                                self._params(), self.edit_extra.text())
+                                self._params(), self.edit_extra.text(), self.check_augment.isChecked())
         terminal = user_settings.get("train_use_terminal")
         self.check_environment(then=lambda ok: self._start_after_check(ok, job, terminal), ds=ds, python=job.python)
 

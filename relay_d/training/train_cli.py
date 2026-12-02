@@ -42,6 +42,9 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--num-workers", type=int, help="lerobot: data loader workers")
     ap.add_argument("--seed", type=int)
     ap.add_argument("--device", choices=["cuda", "cpu"], help="default: the train_default_device setting")
+    ap.add_argument("--augment", action="store_true",
+                    help="random image augmentation while training (robomimic: random crop of 90%% of each camera image + colour jitter; "
+                         "LeRobot: its image transforms, colour / sharpness / small shift); the dataset is not changed")
     ap.add_argument("--extra", default="", help="extra arguments, appended to the training command as written; write --extra=\"--debug\" (with the =) if they start with --")
     ap.add_argument("--dry-run", action="store_true", help="print the command, write nothing, start nothing")
     ap.add_argument("--no-terminal", action="store_true", help="run headless (no terminal window); default: the train_use_terminal setting")
@@ -100,7 +103,7 @@ def main(argv: Optional[List[str]] = None) -> int:
               "seed": args.seed, "device": args.device or user_settings.get("train_default_device")}
     python = args.python or envsetup.python_for(dataset.format)  # setting, else the environment built by the Train tab
     job = launcher.TrainJob(dataset, python, args.policy, {k: v for k, v in chosen.items() if v is not None},
-                            args.extra)
+                            args.extra, args.augment)
     try:
         if args.dry_run:
             print(" ".join(launcher.build_command(job, launcher.new_run_dir(dataset.base, dataset.format), write=False)))

@@ -1,5 +1,6 @@
 """Train tab: dataset detection, parameter form, start button (no real training, no ROS)."""
 
+import json
 import stat
 import time
 from types import SimpleNamespace
@@ -78,6 +79,27 @@ def test_start_launches_a_run_with_the_edited_values(page, tmp_path, monkeypatch
     page.refresh_runs()
     assert page.table.item(0, 1).text() == runs.FINISHED
     assert page.boxes[0][0] == "info"  # "no terminal: running in the background"
+
+
+def test_augment_checkbox_starts_an_augmented_run(page, tmp_path, monkeypatch):
+    with h5py.File(page.folder_path / "robomimic_dataset_1.h5", "a") as f:
+        f.create_dataset("data/demo_0/obs/cam_image", data=np.zeros((6, 10, 20, 3), np.uint8))
+    py = tmp_path / "fakepython"
+    py.write_text("#!/bin/sh\necho ok\n")
+    py.chmod(py.stat().st_mode | stat.S_IEXEC)
+    page.load_folder(str(page.folder_path))
+    page.combo_policy.setCurrentText("bc_rnn_gmm")
+    page.edit_python.setText(str(py))
+    page.check_augment.setChecked(True)
+    monkeypatch.setattr(tp.launcher, "check_environment", lambda *a, **k: {"ok": True, "torch": "2", "cuda": False})
+    page.start_training()
+    assert not page.check_augment.isEnabled()  # locked while it checks, like the other inputs
+    _settle(page)
+    run = runs.list_runs(page.folder_path)[0]
+    rgb = json.loads((run.path / "robomimic_config.json").read_text())["observation"]["encoder"]["rgb"]
+    assert rgb["obs_randomizer_class"] == ["CropRandomizer", "ColorRandomizer"]
+    assert rgb["obs_randomizer_kwargs"][0]["crop_width"] == 18
+    assert run.meta["augment"] is True and page.check_augment.isEnabled()
 
 
 def test_unusable_environment_blocks_start(page, monkeypatch):

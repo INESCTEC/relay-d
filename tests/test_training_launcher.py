@@ -94,6 +94,42 @@ def test_robomimic_command_and_config(folder, tmp_path):
     assert argv[argv.index("--config") + 1] == str(run_dir / "robomimic_config.json")
 
 
+def test_augment_robomimic_crops_90_percent_of_the_smallest_camera_then_jitters_colour(tmp_path):
+    _robomimic_file(tmp_path / "d.h5")
+    with h5py.File(tmp_path / "d.h5", "a") as f:
+        for i in range(2):
+            f.create_dataset(f"data/demo_{i}/obs/wrist_image", data=np.zeros((5, 20, 30, 3), np.uint8))
+            del f[f"data/demo_{i}/obs/agentview_image"]
+            f.create_dataset(f"data/demo_{i}/obs/agentview_image", data=np.zeros((5, 40, 60, 3), np.uint8))
+    ds = launcher.find_datasets(tmp_path)[0]
+    launcher.build_command(TrainJob(ds, "py", "bc_rnn_gmm", augment=True), tmp_path / "on")
+    rgb = json.loads((tmp_path / "on" / "robomimic_config.json").read_text())["observation"]["encoder"]["rgb"]
+    assert rgb["obs_randomizer_class"] == ["CropRandomizer", "ColorRandomizer"]
+    crop, color = rgb["obs_randomizer_kwargs"]
+    assert crop == {"crop_height": 18, "crop_width": 27, "num_crops": 1, "pos_enc": False}
+    assert color == {"brightness": 0.2, "contrast": 0.2, "saturation": 0.5, "hue": 0.05, "num_samples": 1}
+    launcher.build_command(TrainJob(ds, "py", "bc_rnn_gmm"), tmp_path / "off")
+    rgb = json.loads((tmp_path / "off" / "robomimic_config.json").read_text())["observation"]["encoder"]["rgb"]
+    assert rgb["obs_randomizer_class"] is None  # off by default
+
+
+def test_augment_needs_a_camera(tmp_path):
+    with h5py.File(tmp_path / "d.h5", "w") as f:
+        f.create_dataset("data/demo_0/obs/robot0_eef_pos", data=np.zeros((5, 3), np.float32))
+        f["data/demo_0"].attrs["num_samples"] = 150
+        f.create_dataset("mask/train", data=[b"demo_0"])
+    ds = launcher.find_datasets(tmp_path)[0]
+    with pytest.raises(TrainingError, match="needs a camera"):
+        launcher.build_command(TrainJob(ds, "py", "bc_rnn_gmm", augment=True), tmp_path / "r", write=False)
+
+
+def test_augment_lerobot_enables_its_image_transforms(folder):
+    ds = next(d for d in launcher.find_datasets(folder) if d.format == LEROBOT)
+    run = folder / "training_runs" / "r"
+    assert "--dataset.image_transforms.enable=true" in launcher.build_command(TrainJob(ds, "py", "act", augment=True), run)
+    assert "--dataset.image_transforms.enable=true" not in launcher.build_command(TrainJob(ds, "py", "act"), run)
+
+
 def test_robomimic_without_validation_split_turns_validation_off(tmp_path):
     _robomimic_file(tmp_path / "d.h5", valid=False)
     ds = launcher.find_datasets(tmp_path)[0]

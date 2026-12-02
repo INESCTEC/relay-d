@@ -66,6 +66,13 @@ _LEROBOT_LR = {"act": 1e-5, "diffusion": 1e-4, "smolvla": 1e-4}
 _LEROBOT_PRETRAINED = {"smolvla": ("lerobot/smolvla_base", ["observation.images.camera1", "observation.images.camera2",
                                                             "observation.images.camera3"])}
 _LEROBOT_MODULE = "lerobot.scripts.lerobot_train"
+# Image augmentation (TrainJob.augment), applied while training only: the dataset is not changed.
+# robomimic: a random crop of this fraction of each camera image (centre crop at inference, done by the model itself),
+# then colour jitter with LeRobot's default ranges (none at inference). Hue stays small: a large one recolours objects.
+# LeRobot: its own image transforms (colour, sharpness, small shift / rotation).
+AUGMENT_CROP = 0.9
+_ROBOMIMIC_COLOR = {"brightness": 0.2, "contrast": 0.2, "saturation": 0.5, "hue": 0.05, "num_samples": 1}
+_LEROBOT_AUGMENT = "--dataset.image_transforms.enable=true"
 _ZERO_OK = ("seed", "num_workers")  # 0 is meaningful for these (num_workers=0: load data in the main process)
 
 
@@ -96,6 +103,7 @@ class TrainJob:
     policy: Optional[str] = None  # robomimic: None = the folder's saved robomimic_config.json, else the first template
     params: Dict[str, Any] = field(default_factory=dict)  # only the keys the user changed
     extra_args: str = ""
+    augment: bool = False  # random image augmentation while training (see AUGMENT_CROP)
 
 
 # ----------------------------------------------------------------------------- datasets
@@ -219,6 +227,19 @@ def _robomimic_base_config(dataset: DatasetInfo, policy: Optional[str]) -> dict:
     return handler.get_config()
 
 
+def _robomimic_crop(dataset: DatasetInfo, cfg: dict) -> Dict[str, Any]:
+    """CropRandomizer kwargs: AUGMENT_CROP of the smallest camera (one encoder setting covers every rgb input)."""
+    rgb = _get_path(cfg, "observation.modalities.obs.rgb") or []
+    with h5py.File(dataset.path, "r") as f:
+        obs = f["data"][next(iter(f["data"]))]["obs"]
+        sizes = [obs[k].shape[1:3] for k in rgb if k in obs]  # stored (N, H, W, C)
+    if not sizes:
+        raise TrainingError("image augmentation needs a camera, and this dataset has none: turn augmentation off.")
+    height, width = min(h for h, _ in sizes), min(w for _, w in sizes)
+    return {"crop_height": max(1, int(height * AUGMENT_CROP)), "crop_width": max(1, int(width * AUGMENT_CROP)),
+            "num_crops": 1, "pos_enc": False}
+
+
 def default_params(dataset: DatasetInfo, policy: Optional[str] = None) -> Dict[str, Any]:
     """The values training would use if the user changes nothing (shown as the form's defaults)."""
     if dataset.format == LEROBOT:
@@ -282,6 +303,9 @@ def build_command(job: TrainJob, run_dir: Path, write: bool = True) -> List[str]
                     f"complete batches, so it would find none. Set the batch size to {train_frames} or less, or record more demos."
                 )
             _set_path(cfg, ROBOMIMIC_PARAMS["batch_size"][0], train_frames)  # nobody chose a size: use what fits (like default_params)
+        if job.augment:
+            _set_path(cfg, "observation.encoder.rgb.obs_randomizer_class", ["CropRandomizer", "ColorRandomizer"])
+            _set_path(cfg, "observation.encoder.rgb.obs_randomizer_kwargs", [_robomimic_crop(ds, cfg), dict(_ROBOMIMIC_COLOR)])
         name = run_dir.name
         _set_path(cfg, "train.data", str(ds.path))
         _set_path(cfg, "train.output_dir", str(run_dir / "output"))
@@ -311,7 +335,7 @@ def build_command(job: TrainJob, run_dir: Path, write: bool = True) -> List[str]
             "Record a camera, or train a state-only policy with robomimic."
         )
     params = {**default_params(ds, policy), **_coerce(job.params, LEROBOT_PARAMS)}
-    flags = [f"{LEROBOT_PARAMS[k][0]}={v}" for k, v in params.items()]
+    flags = [f"{LEROBOT_PARAMS[k][0]}={v}" for k, v in params.items()] + ([_LEROBOT_AUGMENT] if job.augment else [])
     if policy in _LEROBOT_PRETRAINED:
         base, cameras = _LEROBOT_PRETRAINED[policy]
         if len(ds.summary["cameras"]) > len(cameras):
@@ -440,6 +464,7 @@ def start(job: TrainJob, terminal: bool = True) -> Path:
         "python": job.python,
         "params": job.params,
         "extra_args": job.extra_args,
+        "augment": job.augment,
         "command": command,
         "started": time.time(),
         "terminal": None,

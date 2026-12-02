@@ -41,6 +41,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Start refuses to record** while an input cannot be subscribed (it was left out of the demo silently).
 
 ### Added
+- **Image augmentation for training:** `relay-d-train --augment`, or **Augment images while training** on the Train tab. robomimic
+  gets a random crop of 90% of each camera image (`CropRandomizer`; the model centre-crops by itself at inference) and colour jitter with LeRobot's ranges (`ColorRandomizer`:
+  brightness 0.2, contrast 0.2, saturation 0.5, hue 0.05; none at inference). LeRobot turns on
+  its image transforms (`--dataset.image_transforms.enable=true`: colour, sharpness, small shift / rotation). Only during training:
+  the dataset is not changed. Off by default; refused for a dataset without a camera. Recorded in the run's `run.json`.
 - **`max_step` in `action_config.yaml`:** each command stays within ±`max_step` of the robot's measured position
   (`JointState` on `state_topic`, joints by `joint_names`), like LeRobot's `max_relative_target`; without a fresh measured
   position nothing is sent. `limits` only clamped absolute values, so a 1 rad jump inside them went out.

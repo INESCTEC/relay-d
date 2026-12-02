@@ -29,6 +29,13 @@ def test_dry_run_prints_the_command_and_writes_nothing(folder, capsys):
     assert not (folder / "training_runs").exists()
 
 
+def test_augment_flag_reaches_the_launcher(folder, capsys):
+    # This dataset has no camera: only a job with augment on is refused, so the refusal shows the flag got through.
+    assert main(["--folder", str(folder), "--policy", "bc_rnn_gmm", "--dry-run"]) == EXIT_OK
+    assert main(["--folder", str(folder), "--policy", "bc_rnn_gmm", "--augment", "--dry-run"]) == EXIT_USAGE
+    assert "needs a camera" in capsys.readouterr().err
+
+
 @pytest.mark.parametrize("args, message", [
     (["--folder", "NOPE"], "not found"),
     (["--steps", "5"], "LeRobot options"),
