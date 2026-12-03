@@ -14,8 +14,15 @@
       workspace_min: [-0.70, -0.40, 0.02]              # both or neither
       workspace_max: [-0.30, 0.40, 0.40]
 
-``residual``, ``reward`` and ``rl`` are reserved for the RL steps that use them (accepted, not read yet). Any other
-key is an error: a typo must fail before the arm moves, not be ignored.
+    residual:                                          # optional: RL on top (without it, the policy runs unchanged)
+      max_delta: 0.02                                  # largest correction per action column (rad, gripper units...)
+      folder: ~/robot_data/ram_removal/rl              # actors/, steps/, episodes/, training_runs/ (the learner)
+      offline: [~/robot_data/ram_removal/datasets/demos.prepare.h5]   # the demos (relay-d-rl prepare)
+      eval_every: 5                                    # every 5th episode: the actor's mean, no exploration
+      python: ~/.relayd/envs/rl/bin/python             # optional: Python with torch (default: the rl environment)
+
+``reward`` and ``rl`` are reserved (accepted, not read yet). Any other key is an error: a typo must fail before the
+arm moves, not be ignored.
 """
 
 import os
@@ -24,12 +31,25 @@ from typing import Any, Dict, List, Optional
 
 import yaml
 
-SECTIONS = {"task", "instruction", "acquisition_config", "base_policy", "episode", "safety"}
-RESERVED = {"residual", "reward", "rl"}
+SECTIONS = {"task", "instruction", "acquisition_config", "base_policy", "episode", "safety", "residual"}
+RESERVED = {"reward", "rl"}
 
 
 class TaskConfigError(ValueError):
     """task.yaml cannot be used; the message names the file and the key."""
+
+
+@dataclass(frozen=True)
+class Residual:
+    max_delta: float
+    folder: str
+    offline: List[str]
+    eval_every: int = 5
+    python: Optional[str] = None
+
+    def path(self, name: str) -> str:
+        """actors / steps / episodes inside ``folder``."""
+        return os.path.join(self.folder, name)
 
 
 @dataclass(frozen=True)
@@ -45,6 +65,7 @@ class TaskConfig:
     max_tcp_force_n: float = 0.0
     workspace_min: Optional[List[float]] = None
     workspace_max: Optional[List[float]] = None
+    residual: Optional[Residual] = None
     reserved: Dict[str, Any] = field(default_factory=dict)
 
     def executor_parameters(self) -> Dict[str, Any]:
@@ -121,6 +142,24 @@ def load_task(path: str, check_files: bool = True) -> TaskConfig:
                                  ("safety", safety, {"max_tcp_force_n", "workspace_min", "workspace_max"})):
         if extra := sorted(set(section) - known):
             _fail(path, name, f"unknown key(s) {', '.join(extra)} (known: {', '.join(sorted(known))})")
+    residual = None
+    if data.get("residual") is not None:
+        r = _section(path, data, "residual")
+        if extra := sorted(set(r) - {"max_delta", "folder", "offline", "eval_every", "python"}):
+            _fail(path, "residual", f"unknown key(s) {', '.join(extra)}")
+        offline = r.get("offline") or []
+        if not isinstance(offline, list):
+            _fail(path, "residual.offline", "must be a list of prepare files")
+        eval_every = r.get("eval_every", 5)
+        if isinstance(eval_every, bool) or not isinstance(eval_every, int) or eval_every < 1:
+            _fail(path, "residual.eval_every", f"must be a whole number >= 1, not {eval_every!r}")
+        residual = Residual(
+            max_delta=_number(path, r.get("max_delta"), "residual.max_delta", 0.0, strict=True),
+            folder=_file(path, r.get("folder"), "residual.folder", False),
+            offline=[_file(path, f, "residual.offline", check_files) for f in offline],
+            eval_every=eval_every,
+            python=_file(path, r["python"], "residual.python", check_files) if r.get("python") else None,
+        )
     if ("workspace_min" in safety) != ("workspace_max" in safety):
         _fail(path, "safety", "workspace_min and workspace_max: both or neither")
     lo = _numbers(path, safety["workspace_min"], "safety.workspace_min", 3) if "workspace_min" in safety else None
@@ -140,5 +179,6 @@ def load_task(path: str, check_files: bool = True) -> TaskConfig:
         max_tcp_force_n=_number(path, safety.get("max_tcp_force_n", 0.0), "safety.max_tcp_force_n"),
         workspace_min=lo,
         workspace_max=hi,
+        residual=residual,
         reserved={k: data[k] for k in RESERVED if k in data},
     )

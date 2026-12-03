@@ -186,3 +186,27 @@ def test_events_that_do_not_fit_the_phase_are_refused(loop):
     loop.end("failure")
     loop.force(500.0)  # between episodes: ignored
     assert loop.finished[-1].peak_tcp_force_n == 99.0
+
+
+def test_the_residual_section(task_dir):
+    (task_dir / "demos.prepare.h5").write_bytes(b"x")
+    t = load_task(_task(task_dir, residual={"max_delta": 0.02, "folder": "rl", "offline": ["demos.prepare.h5"]}))
+    r = t.residual
+    assert (r.max_delta, r.eval_every, r.python) == (0.02, 5, None)
+    assert r.folder == str(task_dir / "rl") and r.offline == [str(task_dir / "demos.prepare.h5")]
+    assert r.path("actors") == str(task_dir / "rl" / "actors")
+    assert load_task(_task(task_dir)).residual is None  # no section: the policy runs unchanged
+
+
+@pytest.mark.parametrize("residual, message", [
+    ({"folder": "rl"}, "residual.max_delta: must be a number"),
+    ({"max_delta": 0, "folder": "rl"}, "must be > 0"),
+    ({"max_delta": 0.02}, "residual.folder: missing"),
+    ({"max_delta": 0.02, "folder": "rl", "offline": "x.h5"}, "list of prepare files"),
+    ({"max_delta": 0.02, "folder": "rl", "offline": ["missing.h5"]}, "does not exist"),
+    ({"max_delta": 0.02, "folder": "rl", "eval_every": 0}, "whole number >= 1"),
+    ({"max_delta": 0.02, "folder": "rl", "utd": 4}, "unknown key"),
+])
+def test_bad_residual_sections(task_dir, residual, message):
+    with pytest.raises(TaskConfigError, match=message):
+        load_task(_task(task_dir, residual=residual))

@@ -4,6 +4,7 @@
   relay-d-rl prepare --dataset ds.h5 --checkpoint model.pth   # policy replayed over a converted dataset
   relay-d-rl report demos/ --prepared ds.prepare.h5     # ... plus where the policy disagrees with the recordings
   relay-d-rl env [--status]                             # build / check the rl environment (torch, for the actor)
+  relay-d-rl learn --task task.yaml                     # start the residual learner (a run: relay-d-train --list)
 
 Filtered behaviour cloning needs no command of its own: relay-d-convert --outcomes success, then relay-d-train.
 Exit codes: 0 done, 1 refused (the reason is printed), 2 usage error.
@@ -32,9 +33,47 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--checkpoint", required=True, help="robomimic .pth or LeRobot pretrained_model folder")
     p.add_argument("--output", help="default: <dataset>.prepare.h5")
     p.add_argument("--device", default="cpu", choices=["cpu", "cuda"])
+    learn = sub.add_parser("learn", help="start the residual learner for a task (task.yaml with a residual section)")
+    learn.add_argument("--task", required=True)
+    learn.add_argument("--device", default="cpu", choices=["cpu", "cuda"])
+    learn.add_argument("--pretrain", type=int, default=1000, help="updates on the demos before actor version 1")
+    learn.add_argument("--utd", type=int, default=4, help="updates per new episode step")
+    learn.add_argument("--terminal", action="store_true", help="show it in a terminal window")
     e = sub.add_parser("env", help="build (or update) the rl environment: torch for the residual actor / learner")
     e.add_argument("--status", action="store_true", help="only say whether it is ready, and which Python runs RL")
     return ap
+
+
+def learner_command(task, python: str, device: str = "cpu", pretrain: int = 1000, utd: int = 4) -> List[str]:
+    """The learner's command for a task: its Python sees Relay-D through PYTHONPATH only (as the policy workers)."""
+    import relay_d
+
+    r = task.residual
+    root = os.path.dirname(os.path.dirname(os.path.abspath(relay_d.__file__)))
+    return ["env", f"PYTHONPATH={root}", python, "-m", "relay_d.rl.learner", "--actor-dir", r.path("actors"),
+            "--max-delta", str(r.max_delta), "--online", r.path("episodes"), "--device", device,
+            "--pretrain", str(pretrain), "--utd", str(utd), "--offline", *r.offline]
+
+
+def _learn(args) -> int:
+    from relay_d.rl.config import TaskConfigError, load_task
+    from relay_d.training import envsetup, launcher
+
+    try:
+        task = load_task(args.task)
+    except TaskConfigError as e:
+        print(f"refused: {e}", file=sys.stderr)
+        return EXIT_REFUSED
+    if task.residual is None:
+        print(f"refused: {args.task} has no residual section: nothing to learn", file=sys.stderr)
+        return EXIT_REFUSED
+    python = task.residual.python or envsetup.python_for("rl")
+    argv = learner_command(task, python, args.device, args.pretrain, args.utd)
+    run = launcher.start_job(task.residual.folder, "learner", lambda _: argv,
+                             meta={"task": task.task, "python": python}, terminal=args.terminal)
+    print(f"Learner started: {run}\n  log: {run / 'train.log'}\n"
+          f"  stop: relay-d-train --folder {task.residual.folder} --stop {run.name}")
+    return EXIT_OK
 
 
 def _env(args) -> int:
@@ -78,7 +117,7 @@ def _prepare(args) -> int:
 
 def main(argv: Optional[List[str]] = None) -> int:
     args = build_parser().parse_args(argv)
-    return {"report": _report, "prepare": _prepare, "env": _env}[args.command](args)
+    return {"report": _report, "prepare": _prepare, "env": _env, "learn": _learn}[args.command](args)
 
 
 if __name__ == "__main__":

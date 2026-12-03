@@ -7,7 +7,8 @@ action[t] is what the robot (or the person driving it) really did next (Relay-D'
 state), so delta is the correction RL starts from, and |delta| shows where the policy disagrees with the recordings.
 
 The output (``<dataset>.prepare.h5``) has, per demo: a_base, delta, rewards, dones (from the dataset, i.e. from the
-outcome labels) and the source / outcome attributes the converter wrote. Root attributes say which checkpoint and
+outcome labels), state (what the residual actor sees: the vector observations + a_base, relay_d.rl.buffer) and the
+source / outcome attributes the converter wrote. It is also the residual learner's offline (demo) data. Root attributes say which checkpoint and
 dataset it was made from. A sampling policy (GMM, diffusion) gives one sample per step: a_base is not reproducible.
 """
 
@@ -18,6 +19,7 @@ from typing import Callable, Dict, List, Optional
 import h5py
 import numpy as np
 
+from relay_d.rl.buffer import state_keys
 from relay_d.utils.coloring_logger import logger
 
 KEPT_ATTRS = ("source_file", "source_demo", "outcome", "end_reason")
@@ -69,10 +71,11 @@ def prepare(dataset: str, checkpoint: str, output: Optional[str] = None, device:
             if missing:
                 raise PrepareError(f"the policy reads {missing}, which the dataset does not have "
                                    f"(it has {sorted(first_obs)}): convert the recordings with the policy's config")
+            keys = state_keys(runner.obs_keys, first_obs, per_step=False)
             with h5py.File(partial, "w") as out:
                 out.attrs.update({"checkpoint": os.path.abspath(checkpoint), "dataset": os.path.abspath(dataset),
                                   "created": datetime.now().isoformat(timespec="seconds"),
-                                  "obs_keys": list(runner.obs_keys)})
+                                  "obs_keys": list(runner.obs_keys), "state_keys": keys})
                 for i, name in enumerate(names):
                     demo = src["data"][name]
                     obs = {k: demo["obs"][k] for k in runner.obs_keys}
@@ -86,6 +89,8 @@ def prepare(dataset: str, checkpoint: str, output: Optional[str] = None, device:
                     g = out.create_group(f"data/{name}")
                     g["a_base"], g["delta"] = a_base, (actions - a_base).astype(np.float32)
                     g["rewards"], g["dones"] = demo["rewards"][()], demo["dones"][()]
+                    g["state"] = np.concatenate([demo["obs"][k][()].reshape(len(actions), -1) for k in keys] + [a_base],
+                                                axis=1).astype(np.float32)
                     g.attrs.update({k: demo.attrs[k] for k in KEPT_ATTRS if k in demo.attrs})
                     progress(f"{name}: {len(actions)} steps, mean |delta| {float(np.abs(g['delta'][()]).mean()):.4f} "
                              f"({i + 1}/{len(names)})")
