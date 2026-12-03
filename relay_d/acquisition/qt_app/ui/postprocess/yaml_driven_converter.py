@@ -15,6 +15,7 @@ from relay_d.utils.config_loader import explicit_modalities, output_bridge_map
 from relay_d.utils.numerics import RATE_TOLERANCE, median_rate, quat_to_euler, stream_entry
 from relay_d.acquisition.qt_app.ui.config.builder.config_check import normalization_error, stream_width
 from .postprocess_options import FORMAT_SUFFIX, PostprocessOptions, removed_key_errors
+from relay_d.acquisition.outcomes import END_REASONS, SUCCESS, UNLABELLED_CHOICES, Outcome, outcome_of_group
 import re
 import json
 import os
@@ -298,6 +299,11 @@ class YAMLDrivenConverter:
         self.converted_demos: int = 0
         self.skipped_demos: List[str] = []
         self.skipped_files: List[str] = []  # files that could not be read at all: their demos are not counted
+        # Outcome labels (relay_d.acquisition.outcomes): which demos to convert and what an unlabelled one counts as.
+        # The defaults convert every demo exactly as before labels existed.
+        self.outcome_filter: Optional[Set[str]] = None  # e.g. {"success"}; None = every demo
+        self.unlabelled_as: str = "success"  # "success" | "failure" | "exclude"
+        self.excluded_demos: List[str] = []  # "file::demo" left out by the outcome choice (not a failure)
         # Bridge-map keys with zero data anywhere in the current batch and no
         # way to infer a shape for them — excluded from output entirely.
         self._excluded_keys: Set[str] = set()
@@ -331,6 +337,15 @@ class YAMLDrivenConverter:
 
         if data_config:
             self.data_config = data_config
+        self.excluded_demos = []
+        if self.unlabelled_as not in UNLABELLED_CHOICES:
+            self.last_error = f"unlabelled demos: choose {' / '.join(UNLABELLED_CHOICES)}, not '{self.unlabelled_as}'"
+            logger.error(self.last_error)
+            return None
+        if self.outcome_filter is not None and (bad := set(self.outcome_filter) - set(END_REASONS)):
+            self.last_error = f"unknown outcome(s) {', '.join(sorted(bad))}: choose success / failure"
+            logger.error(self.last_error)
+            return None
         if removed := removed_key_errors(self.data_config):
             self.last_error = " ".join(removed)
             logger.error(self.last_error)
@@ -457,10 +472,15 @@ class YAMLDrivenConverter:
                         )
 
                         if converted:
+                            label = self._apply_outcome(converted, demo_data)
                             try:
                                 self._write_demo_to_output(
                                     data_grp, out_name, converted
                                 )
+                                data_grp[out_name].attrs.update({  # where it came from, and its label
+                                    "source_file": os.path.abspath(file_path), "source_demo": raw_demo_name,
+                                    "outcome": label.outcome or "unlabelled", "end_reason": label.end_reason or "",
+                                })
                             except Exception as e:
                                 # drop the half-written group so the next demo can reuse the name
                                 if out_name in data_grp:
@@ -485,7 +505,7 @@ class YAMLDrivenConverter:
                         self._skip_file(file_path, f"could not open: {e}")
 
                 if counter == 0:
-                    self.last_error = "No demos could be converted."
+                    self.last_error = self._nothing_converted()
                     logger.error(self.last_error)
                     self._discard_output(partial_path)
                     return False
@@ -532,6 +552,10 @@ class YAMLDrivenConverter:
                 with h5py.File(file_path, "r") as in_f:
                     for raw_demo_name in sorted(self._find_demo_groups(in_f)):  # only groups under a data group
                         demo_data = in_f["data"][raw_demo_name]
+                        if (why := self._excluded_by_outcome(demo_data)) is not None:
+                            logger.info(f"Excluded {file_path}::{raw_demo_name}: {why}")
+                            self.excluded_demos.append(f"{file_path}::{raw_demo_name}")
+                            continue
                         if reason := self._demo_problem(demo_data, engine, freq):
                             logger.error(f"Skipped {file_path}::{raw_demo_name}: {reason}")
                             self.skipped_demos.append(f"{file_path}::{raw_demo_name}")
@@ -542,6 +566,46 @@ class YAMLDrivenConverter:
                             break
             except Exception as e:
                 self._skip_file(file_path, f"could not {verb}: {e}")
+
+    def _effective_outcome(self, demo_data: h5py.Group) -> Tuple[Optional[str], Outcome]:
+        """(what the demo counts as: "success" / "failure" / None = excluded, its label)."""
+        label = outcome_of_group(demo_data)
+        if label.labelled:
+            return label.outcome, label
+        return (None if self.unlabelled_as == "exclude" else self.unlabelled_as), label
+
+    def _excluded_by_outcome(self, demo_data: h5py.Group) -> Optional[str]:
+        """Why the outcome choice leaves this demo out, or None to convert it."""
+        counts_as, label = self._effective_outcome(demo_data)
+        shown = label.outcome or "unlabelled"
+        if counts_as is None:
+            return "unlabelled (unlabelled demos excluded)"
+        if self.outcome_filter is not None and counts_as not in self.outcome_filter:
+            return f"outcome {shown}" + (f" (counts as {counts_as})" if shown != counts_as else "") + " not selected"
+        return None
+
+    def _apply_outcome(self, demo: Dict, demo_data: h5py.Group) -> Outcome:
+        """Rewards / dones of the last step from the demo's label. An unlabelled demo counted as a success keeps
+        _end_flags (today's output). A truncated end (timeout, operator or safety stop) is not terminal: done 0."""
+        counts_as, label = self._effective_outcome(demo_data)
+        if label.labelled or counts_as != SUCCESS:
+            n = demo["num_samples"]
+            rewards, dones = np.zeros(n, np.float32), np.zeros(n, np.float32)
+            if n:
+                rewards[-1] = 1.0 if counts_as == SUCCESS else 0.0
+                dones[-1] = 1.0 if label.terminal else 0.0
+            demo["rewards"], demo["dones"] = rewards, dones
+        return label
+
+    def _nothing_converted(self) -> str:
+        if self.excluded_demos and not self.skipped_demos and not self.skipped_files:
+            return (f"No demo has the selected outcome(s): {len(self.excluded_demos)} excluded "
+                    f"({self._outcome_choice_text()}).")
+        return "No demos could be converted."
+
+    def _outcome_choice_text(self) -> str:
+        chosen = ", ".join(sorted(self.outcome_filter)) if self.outcome_filter is not None else "all"
+        return f"outcomes: {chosen}; unlabelled: {self.unlabelled_as}"
 
     def _skip_file(self, file_path: str, reason: str) -> None:
         fname = os.path.basename(file_path)
@@ -695,7 +759,8 @@ class YAMLDrivenConverter:
 
                 if written == 0:
                     logger.error("No episodes were converted; nothing to write.")
-                    raise LeRobotWriterError("No episodes were converted")
+                    raise LeRobotWriterError(self._nothing_converted() if self.excluded_demos
+                                             else "No episodes were converted")
 
             if skipped:
                 logger.warning(
@@ -720,6 +785,8 @@ class YAMLDrivenConverter:
         total = self.converted_demos + len(self.skipped_demos)
         text = f"Converted {self.converted_demos} of {total} demos"
         text += f" ({len(self.skipped_demos)} skipped, see log)" if self.skipped_demos else ""
+        if self.excluded_demos:  # left out on purpose: not counted as a problem
+            text += f"; {len(self.excluded_demos)} excluded by outcome ({self._outcome_choice_text()})"
         # an unreadable file's demos are unknown: name the files, or "3 of 3" would look complete
         return text + (f"; {len(self.skipped_files)} file(s) could not be read: {', '.join(self.skipped_files)}"
                        if self.skipped_files else "")
@@ -760,7 +827,10 @@ class YAMLDrivenConverter:
                         streams = demo.get("streams")
                         first = next(iter(streams.values()), None) if isinstance(streams, h5py.Group) else None
                         recorded_hz, config = _demo_metadata(demo)
-                        if report["error"]:
+                        excluded = self._excluded_by_outcome(demo)
+                        if excluded is not None:
+                            reason = f"excluded: {excluded}"
+                        elif report["error"]:
                             reason = self._rate_problem(demo, freq) or "not converted (batch error)"
                         else:
                             reason = self._demo_problem(demo, engine, freq)
@@ -769,7 +839,8 @@ class YAMLDrivenConverter:
                             "samples": len(ts) if ts is not None else (len(first) if first is not None else 0),
                             "rate_hz": median_rate(ts) if ts is not None else None,
                             "recorded_with": config, "recorded_hz": recorded_hz,
-                            "ok": not reason, "reason": reason,
+                            "ok": not reason, "reason": reason, "excluded": excluded is not None,
+                            "outcome": outcome_of_group(demo).outcome or "unlabelled",
                         })
             except OSError as e:
                 logger.warning(f"Pre-check: could not read {path}: {e}")
@@ -778,6 +849,10 @@ class YAMLDrivenConverter:
         report["converted"] = sum(d["ok"] for d in report["demos"])
         if not report["error"]:
             report["output"] = self._output_preview(format_name, engine, report["converted"], freq)
+            if any(d["outcome"] != "unlabelled" for d in report["demos"] if d["ok"]):
+                report["output"] = [[n, "(N,) float32, last step from the outcome label: reward 1 = success, "
+                                     "done 0 = stopped before the end"] if n.endswith("rewards, dones") else [n, x]
+                                    for n, x in report["output"]]
         return report
 
     def _output_preview(self, format_name: str, engine: DataTransformEngine, demos: int, freq: float) -> List[List[str]]:

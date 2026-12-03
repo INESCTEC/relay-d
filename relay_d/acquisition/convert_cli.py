@@ -23,6 +23,7 @@ from typing import List, Optional
 import yaml
 
 from .qt_app.ui.postprocess.offline_config import load_conversion_config, write_dataset_files
+from .outcomes import END_REASONS, UNLABELLED_CHOICES
 from .qt_app.ui.postprocess.yaml_driven_converter import YAMLDrivenConverter, natural_key
 
 EXIT_OK, EXIT_FAILED, EXIT_USAGE = 0, 1, 2
@@ -57,14 +58,27 @@ def build_parser() -> argparse.ArgumentParser:
     )
     ap.add_argument("--task", help="LeRobot task text (overrides postprocess_config.yaml / dataset_name)")
     ap.add_argument("--check", action="store_true", help="write nothing: print what the conversion would do")
+    ap.add_argument("--outcomes", type=_outcome_list, metavar="success[,failure]",
+                    help="convert only demos with these outcome labels (default: all; see relay-d-label)")
+    ap.add_argument("--unlabelled-as", choices=UNLABELLED_CHOICES, default="success",
+                    help="what an unlabelled demo counts as (default: success, as before labels existed)")
     return ap
+
+
+def _outcome_list(text: str):
+    chosen = {t.strip() for t in text.split(",") if t.strip()}
+    if not chosen or chosen - set(END_REASONS):
+        raise argparse.ArgumentTypeError(f"'{text}': give success and/or failure, comma-separated")
+    return chosen
 
 
 def print_report(report: dict) -> None:
     """The pre-check report (YAMLDrivenConverter.precheck) as text."""
     rows = [(f"{os.path.basename(d['file'])}::{d['demo']}", str(d["samples"]),
              f"{d['rate_hz']:.1f} Hz" if d["rate_hz"] else "-", d["recorded_with"] or "-",
-             "converts" if d["ok"] else f"skipped: {d['reason']}") for d in report["demos"]]
+             ("converts" if d["ok"] else d["reason"] if d.get("excluded") else f"skipped: {d['reason']}")
+             + ("" if d.get("outcome", "unlabelled") == "unlabelled" else f" [{d['outcome']}]"))
+            for d in report["demos"]]
     header = ("Demo", "Samples", "Rate", "Recorded with", "Result")
     widths = [max(len(r[i]) for r in [header, *rows]) for i in range(4)]
     for row in [header, *rows]:
@@ -76,7 +90,9 @@ def print_report(report: dict) -> None:
         width = max(len(name) for name, _ in report["output"])
         for name, detail in report["output"]:
             print(f"  {name.ljust(width)}  {detail}")
-    print(f"\n{report['converted']} of {report['total']} demos would be converted")
+    excluded = sum(1 for d in report["demos"] if d.get("excluded"))
+    print(f"\n{report['converted']} of {report['total']} demos would be converted"
+          + (f" ({excluded} excluded by outcome)" if excluded else ""))
 
 
 def _fail(message: str, code: int) -> int:
@@ -103,6 +119,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     converter = YAMLDrivenConverter(data_config=parser.yaml_data["config"])
     converter.options = options
+    converter.outcome_filter, converter.unlabelled_as = args.outcomes, args.unlabelled_as
 
     if args.check:
         report = converter.precheck(args.format, inputs)

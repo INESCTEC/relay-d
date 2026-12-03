@@ -30,6 +30,7 @@ END_REASONS = {SUCCESS: ("success",), FAILURE: ("failure", "timeout", "operator_
 TERMINAL_REASONS = ("success", "failure")
 HUMAN_SOURCES = ("operator_key", "gui", "cli")
 AUTO_SOURCES = ("classifier", "physical_check")
+UNLABELLED_CHOICES = (SUCCESS, FAILURE, "exclude")  # what a conversion counts an unlabelled demo as
 _KEYS = ("outcome", "end_reason", "outcome_source", "outcome_time", "outcome_extras")
 
 
