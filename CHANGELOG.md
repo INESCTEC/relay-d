@@ -60,6 +60,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     --prepared`, where it disagrees with the recordings (per tenth of an episode, per demo, normalised per action
     column).
   - Needs neither ROS nor torch in the calling environment.
+- **Ground work for the RL actor (step 5):**
+  - `ActionDispatcher.dispatch` / `InferenceSession.dispatch` return the action as sent (after `limits` /
+    `max_step`), or None when nothing was sent. For diagnostics; what is sent is unchanged.
+  - The policy worker runs any runner class (`backend="module:Class"`, with `options`), in the Python of the
+    environment you choose (`env=`).
+  - An `rl` environment (torch, numpy, h5py, PyYAML; `relay-d-rl env`) and the `python_rl` setting.
+  - `launcher.start_job` runs any long job (the learner) as a listed, stoppable training run.
 - **`relay_d.rl` episode loop:** `config.py` (task.yaml: base policy, start pose, time limit, safety; checked
   before the arm moves) and `episode.py` (phases, timeout, takeover intervals, the label of each end). Outcome
   source `episode` for ends the loop saw (timeout, safety stop), protected from automatic labels like a person's.

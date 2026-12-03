@@ -292,6 +292,11 @@ The episode loop for RL on a robot is in `relay_d.rl` too, without any robot cod
 
 A robot session drives it; for the UR5 that is `rl_session.py` in the robot's bringup.
 
+For the residual actor (next step) the pieces are there:
+- `relay-d-rl env` builds an `rl` environment with torch (or set `python_rl`).
+- The policy worker runs any model class in it (`SubprocessPolicyRunner(backend="module:Class", env="rl")`).
+- `launcher.start_job` starts a learner as a run that the Train page and `relay-d-train --list` follow.
+
 ### Running inference on the robot
 
 Two policy backends, picked from the checkpoint (`--backend auto`, the default) or set with `--backend robomimic|lerobot`:

@@ -17,7 +17,7 @@ import sys
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 import h5py
 
@@ -452,12 +452,7 @@ def start(job: TrainJob, terminal: bool = True) -> Path:
     argv = build_command(job, run_dir, write=False)  # validates everything before anything is created
     run_dir.mkdir(parents=True)
     build_command(job, run_dir)  # writes the files the command needs
-    command = shlex.join(argv)
-    script = run_dir / "run.sh"
-    script.write_text(_RUN_SCRIPT.format(name=run_dir.name, command=command, quoted=shlex.quote(command)))
-
-    meta = {
-        "name": run_dir.name,
+    return _launch(run_dir, argv, {
         "format": job.dataset.format,
         "dataset": str(job.dataset.path),
         "policy": job.policy,
@@ -465,10 +460,27 @@ def start(job: TrainJob, terminal: bool = True) -> Path:
         "params": job.params,
         "extra_args": job.extra_args,
         "augment": job.augment,
-        "command": command,
-        "started": time.time(),
-        "terminal": None,
-    }
+    }, terminal)
+
+
+def start_job(base, kind: str, make_argv: Callable[[Path], List[str]], meta: Optional[Dict[str, Any]] = None,
+              terminal: bool = True) -> Path:
+    """Start any long job (e.g. the RL learner) as a training run: ``<base>/training_runs/<kind>_<time>/`` with
+    ``run.sh``, ``run.json``, ``train.log``, ``pid`` and ``exit_code``, so ``runs.list_runs(base)`` / ``runs.stop``
+    and the Train page follow it like a training. ``make_argv(run_dir)`` gives the command (it may write files
+    there). Returns the run folder."""
+    run_dir = new_run_dir(Path(base), kind)
+    run_dir.mkdir(parents=True)
+    argv = make_argv(run_dir)
+    return _launch(run_dir, argv, {"format": kind, **(meta or {})}, terminal)
+
+
+def _launch(run_dir: Path, argv: List[str], meta: Dict[str, Any], terminal: bool) -> Path:
+    """run.sh + run.json in ``run_dir``, then the script in a terminal (or headless)."""
+    command = shlex.join(argv)
+    script = run_dir / "run.sh"
+    script.write_text(_RUN_SCRIPT.format(name=run_dir.name, command=command, quoted=shlex.quote(command)))
+    meta = {"name": run_dir.name, **meta, "command": command, "started": time.time(), "terminal": None}
     (run_dir / "run.json").write_text(json.dumps(meta, indent=4))
     try:
         meta["terminal"] = run_script(script, run_dir.name, terminal)

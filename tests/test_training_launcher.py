@@ -409,3 +409,53 @@ def test_a_run_that_survives_stop_is_not_marked_stopped(folder, tmp_path, monkey
     assert runs.stop(run_dir, grace=0.2) is False
     assert not (run_dir / "exit_code").exists()  # was "143": the run table showed "stopped" for a live run
     assert runs.read_run(run_dir).status == runs.RUNNING
+
+
+# --- any job run like a training (the RL learner): start_job
+
+
+def _wait_done(run_dir, seconds=20):
+    import time as _t
+
+    from relay_d.training import runs
+
+    end = _t.time() + seconds
+    while (r := runs.read_run(run_dir)).status in (runs.STARTING, runs.RUNNING) and _t.time() < end:
+        _t.sleep(0.1)
+    return r
+
+
+def test_start_job_runs_any_command_as_a_listed_run(tmp_path):
+    import sys
+
+    from relay_d.training import runs
+
+    folder = tmp_path / "rl"  # a plain folder, not a dataset
+    folder.mkdir()
+
+    def argv(run_dir):
+        (run_dir / "learner.yaml").write_text("utd: 4\n")  # the command may write its files first
+        return [sys.executable, "-c", "import sys, pathlib; print('learner', pathlib.Path('learner.yaml').read_text().strip())"]
+
+    run_dir = launcher.start_job(folder, "rl", argv, meta={"python": sys.executable, "task": "ram"}, terminal=False)
+    assert run_dir.parent == folder / "training_runs" and run_dir.name.startswith("rl_")
+    r = _wait_done(run_dir)
+    assert r.status == runs.FINISHED and "learner utd: 4" in r.log.read_text()
+    assert r.meta["format"] == "rl" and r.meta["task"] == "ram" and r.meta["command"].startswith(sys.executable)
+    assert [x.path for x in runs.list_runs(folder)] == [run_dir]
+
+
+def test_a_failing_or_stopped_job_is_seen_as_such(tmp_path):
+    import sys
+
+    from relay_d.training import runs
+
+    bad = launcher.start_job(tmp_path, "rl", lambda d: [sys.executable, "-c", "raise SystemExit(3)"], terminal=False)
+    assert _wait_done(bad).status == runs.FAILED
+    long = launcher.start_job(tmp_path, "rl", lambda d: [sys.executable, "-c", "import time; time.sleep(60)"], terminal=False)
+    import time as _t
+
+    end = _t.time() + 10
+    while runs.read_run(long).status != runs.RUNNING and _t.time() < end:
+        _t.sleep(0.1)
+    assert runs.stop(long, grace=5) and _wait_done(long).status == runs.STOPPED
