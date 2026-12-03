@@ -50,7 +50,10 @@ def learner_command(task, python: str, device: str = "cpu", pretrain: int = 1000
 
     r = task.residual
     root = os.path.dirname(os.path.dirname(os.path.abspath(relay_d.__file__)))
-    return ["env", f"PYTHONPATH={root}", python, "-m", "relay_d.rl.learner", "--actor-dir", r.path("actors"),
+    # low priority and few threads (torch + OpenMP + BLAS): the robot's inference runs on the same CPU and must not
+    # wait for training (it paused up to 0.7 s while the learner trained without them)
+    return ["env", f"PYTHONPATH={root}", "OMP_NUM_THREADS=4", "MKL_NUM_THREADS=4", "OPENBLAS_NUM_THREADS=4",
+            "nice", "-n", "10", python, "-m", "relay_d.rl.learner", "--actor-dir", r.path("actors"),
             "--max-delta", str(r.max_delta), "--online", r.path("episodes"), "--device", device,
             "--pretrain", str(pretrain), "--utd", str(utd), "--offline", *r.offline]
 

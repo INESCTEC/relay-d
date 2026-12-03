@@ -246,8 +246,10 @@ def test_learn_starts_the_learner_as_a_run(tmp_path, monkeypatch, capsys):
     assert cli.main(["learn", "--task", str(task), "--pretrain", "50"]) == 0
     argv = started["argv"]
     assert started["base"] == str(tmp_path / "rl") and started["kind"] == "learner" and not started["terminal"]
-    assert argv[0] == "env" and argv[1].startswith("PYTHONPATH=") and argv[2] == str(tmp_path / "model.pth")
-    assert argv[3:5] == ["-m", "relay_d.rl.learner"] and argv[argv.index("--pretrain") + 1] == "50"
+    assert argv[0] == "env" and argv[1].startswith("PYTHONPATH=") and "OMP_NUM_THREADS=4" in argv
+    py = argv.index(str(tmp_path / "model.pth"))
+    assert argv[py - 3:py] == ["nice", "-n", "10"]  # below the robot's inference
+    assert argv[py + 1:py + 3] == ["-m", "relay_d.rl.learner"] and argv[argv.index("--pretrain") + 1] == "50"
     assert argv[argv.index("--online") + 1] == str(tmp_path / "rl" / "episodes")
     assert argv[-1] == str(tmp_path / "demos.prepare.h5") and "relay-d-train --folder" in capsys.readouterr().out
     no_residual = yaml.safe_load(task.read_text())
