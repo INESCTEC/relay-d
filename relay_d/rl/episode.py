@@ -63,6 +63,11 @@ class EpisodeLoop:
         self.finished: List[Episode] = []  # ended and kept (not discarded), oldest first
         self._next_index = first_index
 
+    @property
+    def next_index(self) -> int:
+        """The number the next episode will get (e.g. to make every 5th an evaluation)."""
+        return self._next_index
+
     def _need(self, *phases: Phase) -> None:
         if self.phase not in phases:
             raise EpisodeError(f"not possible while {self.phase.value}")

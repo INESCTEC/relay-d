@@ -163,6 +163,7 @@ def test_discarded_episodes_are_not_counted(loop):
         _run(loop)
         loop.end(outcome)
     assert [e.index for e in loop.finished] == [2, 3, 4]  # numbers keep counting
+    assert loop.next_index == 5
     assert loop.stats() == {"episodes": 3, "recent": 3, "recent_success": 2, "recent_success_rate": 0.667,
                             "recent_interventions": 0}
     assert loop.stats(last=1)["recent_success_rate"] == 1.0
