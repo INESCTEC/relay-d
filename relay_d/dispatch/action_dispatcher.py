@@ -416,13 +416,20 @@ class ActionDispatcher:
     # Public
     # -------------------------------------------------------------------------
 
-    def dispatch(self, action: np.ndarray, trajectories: bool = True) -> None:
+    def dispatch(self, action: np.ndarray, trajectories: bool = True) -> Optional[np.ndarray]:
         """Send one action to every entry. ``trajectories=False``: skip the trajectory entries (their chunk was sent
-        with dispatch_trajectory)."""
+        with dispatch_trajectory).
+
+        Returns the action as it was sent: the model's vector with each entry's columns after ``limits`` and
+        ``max_step`` (model units, before ``transform``), or None when nothing was sent (a stop instead). Columns of
+        no entry, and of trajectory entries skipped here, keep the model's values. Only for diagnostics (how much the
+        limits cut the policy): what is sent does not depend on it.
+        """
         if not np.isfinite(action).all():
             logger.error(f"[ActionDispatcher] Non-finite action, not dispatching: {action}")
             self.send_stop()
-            return
+            return None
+        sent = np.array(action, dtype=np.float64, copy=True)
 
         # Phase 1: compute every output. If one config entry is broken (bad slice, unknown transform)
         # this raises before anything was sent, instead of moving the arm and skipping the gripper.
@@ -445,8 +452,9 @@ class ActionDispatcher:
                 limited = self._step_limited(name, cfg, slice_values[np.newaxis])
                 if limited is None:
                     self.send_stop()
-                    return
+                    return None
                 slice_values = limited[0]
+            sent[cfg["indices"]] = slice_values
 
             # 2. Optional further transform (threshold, euler_to_quat)
             if "transform" in cfg:
@@ -456,7 +464,7 @@ class ActionDispatcher:
             if not np.isfinite(transformed).all():  # e.g. a NaN in `limits`
                 logger.error(f"[ActionDispatcher] '{name}' output is not finite after its transform, not dispatching: {transformed}")
                 self.send_stop()
-                return
+                return None
             outputs.append((name, cfg, transformed))
 
         # Phase 2: send.
@@ -482,7 +490,8 @@ class ActionDispatcher:
             # entries moving on their own: stop everything instead.
             elif not self._dispatch_topic(name, cfg, transformed):
                 self.send_stop()
-                return
+                return None
+        return sent
 
     def send_stop(self) -> None:
         """Send each entry's ``stop:`` values once, e.g. a zero velocity: called when inference stops sending (inputs

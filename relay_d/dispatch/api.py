@@ -298,14 +298,15 @@ class InferenceSession:
             self._chunk_queue.extend(chunk[: self.model.chunk_steps])
         return self._chunk_queue.popleft()
 
-    def dispatch(self, action: np.ndarray) -> None:
+    def dispatch(self, action: np.ndarray) -> Optional[np.ndarray]:
+        """Send one action. Returns it as sent (after the entries' limits / max_step), or None when nothing was sent:
+        see ActionDispatcher.dispatch (for diagnostics; callers may ignore it)."""
         chunk, self._new_chunk = self._new_chunk, None
         if chunk is not None:
             self.dispatcher.dispatch_trajectory(chunk)
         if self._chunked:  # the trajectory entries got the chunk: the others get this step
-            self.dispatcher.dispatch(action, trajectories=False)
-        else:
-            self.dispatcher.dispatch(action)
+            return self.dispatcher.dispatch(action, trajectories=False)
+        return self.dispatcher.dispatch(action)
 
     def _stale_inputs(self, max_obs_age: float) -> Dict[str, float]:
         """Inputs, and the observations the model uses, that have not refreshed within max_obs_age."""

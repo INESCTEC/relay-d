@@ -652,3 +652,40 @@ def test_an_action_streamed_every_tick_is_warned_about(tmp_path, monkeypatch):
     logged.clear()
     _load(tmp_path, {"arm": {**entry, "feedback": {"success_field": "error_code", "success_value": 0}}}, dry_run=True)
     assert not any("trajectory: true" in m for m in logged)  # waits for each goal: no preemption storm
+
+
+# --- dispatch() returns the action as sent (diagnostics: how much limits / max_step cut the policy)
+
+
+def test_dispatch_returns_what_was_sent_after_limits_and_max_step(tmp_path):
+    sent, subs = [], {}
+    grip = {"indices": [2], "topic": "/grip", "msg_type": "std_msgs/msg/Float64", "mapping": {"data": 0},
+            "limits": [{"lower_lim": 0.0, "upper_lim": 255.0}]}
+    d = _load(tmp_path, {"cmd": {**_CMD, "max_step": 0.1}, "grip": grip}, _state_node(sent, subs))
+    subs["/joint_states"](_js(["a", "b"], [0.0, 1.0]))
+    out = d.dispatch(np.array([0.5, 1.02, 300.0, 7.0]))  # column 3 belongs to no entry
+    assert out.tolist() == pytest.approx([0.1, 1.02, 255.0, 7.0])
+    assert list(sent[0].data) == pytest.approx(out[:2].tolist()) and sent[1].data == out[2]  # the same as published
+
+
+def test_dispatch_returns_none_when_nothing_is_sent(tmp_path):
+    sent, subs = [], {}
+    d = _load(tmp_path, {"cmd": {**_CMD, "max_step": 0.1}}, _state_node(sent, subs))
+    assert d.dispatch(np.array([0.5, 1.0])) is None and sent == []  # no measured position yet
+    subs["/joint_states"](_js(["a", "b"], [0.0, 1.0]))
+    assert d.dispatch(np.array([np.nan, 1.0])) is None and sent == []
+    assert d.dispatch(np.array([0.05, 1.0])).tolist() == pytest.approx([0.05, 1.0]) and len(sent) == 1
+
+
+def test_the_inference_session_passes_on_what_was_sent():
+    from types import SimpleNamespace
+
+    from relay_d.dispatch.api import InferenceSession
+
+    calls = []
+    fake = SimpleNamespace(_new_chunk=None, _chunked=False, dispatcher=SimpleNamespace(
+        dispatch=lambda a, trajectories=True: calls.append(trajectories) or a * 2,
+        dispatch_trajectory=lambda chunk: calls.append("chunk")))
+    assert InferenceSession.dispatch(fake, np.array([1.0])).tolist() == [2.0]
+    fake._new_chunk, fake._chunked = np.zeros((3, 1)), True
+    assert InferenceSession.dispatch(fake, np.array([2.0])).tolist() == [4.0] and calls == [True, "chunk", False]
