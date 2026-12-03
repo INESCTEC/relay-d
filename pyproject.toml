@@ -59,6 +59,7 @@ lfd-inference-node = "relay_d.dispatch.inference_node:main"
 RelayDApp = "relay_d.acquisition.qt_app.app:main"
 relay-d-convert = "relay_d.acquisition.convert_cli:main"
 relay-d-train = "relay_d.training.train_cli:main"
+relay-d-label = "relay_d.acquisition.label_cli:main"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
