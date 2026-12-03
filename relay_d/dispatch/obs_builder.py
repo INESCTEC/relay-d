@@ -36,7 +36,7 @@ from relay_d.utils.numerics import (
     stream_entry,
 )
 from relay_d.utils.qos import subscription_qos
-from relay_d.utils.ros_media_codec import decode_image, decode_organized_pointcloud
+from relay_d.utils.ros_media_codec import decode_image, decode_organized_pointcloud, resize_image
 from relay_d.utils.tf_topic import get_or_create_tf_buffer
 
 
@@ -117,6 +117,7 @@ class ObsBuilder(Node):
         self._rotation_format: Dict[str, Optional[str]]         = {}
         self._obs_input_names: Dict[str, set]                   = {}
         self._passthrough_obs: Dict[str, str]                   = {}  # obs_name -> input_name
+        self._passthrough_resize: Dict[str, Tuple[int, int]]    = {}  # obs_name -> (width, height) of its images
         self._used_inputs: Optional[set] = None  # None = all; set by use_only()
         self._build_extractors()
         # Inputs whose live messages must be decoded (Image/organized
@@ -184,6 +185,12 @@ class ObsBuilder(Node):
                         f"configured input. Check config.input in obs_config.yaml."
                     )
                 self._passthrough_obs[obs_name] = input_name
+                size = stream_def.get("resize")
+                if size is not None:  # the dataset's cameras were resized when converting: the same here
+                    if (not isinstance(size, (list, tuple)) or len(size) != 2
+                            or not all(isinstance(v, int) and v > 0 for v in size)):
+                        raise ValueError(f"obs '{obs_name}': resize {size!r} must be [width, height] in pixels")
+                    self._passthrough_resize[obs_name] = (int(size[0]), int(size[1]))
                 continue
 
             if isinstance(stream_def, list):
@@ -498,6 +505,7 @@ class ObsBuilder(Node):
         # Passthrough obs (camera/organized-pointcloud): decode lazily once per unique message
         # here rather than on every incoming callback on the rclpy spin thread.
         cache = getattr(self, "_decoded_passthrough_cache", None)
+        resize = getattr(self, "_passthrough_resize", {})
         for obs_name, input_name in self._passthrough_obs.items():
             if not inputs_in_sync({input_name}, ts_snapshot, self._sync_threshold):
                 self._warn_desync(obs_name, {input_name}, ts_snapshot)
@@ -508,16 +516,20 @@ class ObsBuilder(Node):
             if isinstance(raw, np.ndarray):
                 arr = raw
             else:
-                cached = cache.get(input_name) if cache is not None else None
+                size = resize.get(obs_name) if isinstance(raw, Image) else None  # a point cloud is never resized
+                key = obs_name if size else input_name  # a resized image is its obs's own
+                cached = cache.get(key) if cache is not None else None
                 if cached is not None and cached[0] is raw:
                     arr = cached[1]
                 else:
                     arr = self._decode_passthrough(input_name, raw)
                     if arr is None:
                         continue
+                    if size:
+                        arr = resize_image(arr, size, self._input_cfg[input_name].get("modality") == "depth")
                     arr.setflags(write=False)
                     if cache is not None:
-                        cache[input_name] = (raw, arr)
+                        cache[key] = (raw, arr)
             new_vals[obs_name] = arr
 
         if new_vals:

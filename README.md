@@ -259,6 +259,12 @@ relay-d-convert --config acquisition_config.yaml --format robomimic --input reco
 - **Format options:** the train / validation split and the LeRobot task, robot type and video settings come from
   `postprocess_config.yaml` (`--options`, or one next to the config; template in
   `relay_d/acquisition/qt_app/ui/config/templates/`).
+- **Smaller images: `--image-size 320x180`** (or `images: {size: [320, 180]}` in `postprocess_config.yaml`):
+  - every camera (colour and depth) is resized when converting; policies use ~84–256 px, so 720p / 1080p only costs
+    disk and GPU memory;
+  - the size is written into `action_dispatcher/obs_config.yaml` (`resize:`), and inference resizes the live images
+    with the same function: training and the robot see the same pixels;
+  - keep the recordings: converting again at another size needs no new demos.
 - **`--check`** (and the Post-process page, always) shows, before anything is written:
   - each demo: samples, rate, the config it was recorded with, its label, and whether it converts or why not;
   - the output layout.

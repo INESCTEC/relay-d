@@ -23,6 +23,7 @@ from typing import List, Optional
 import yaml
 
 from .qt_app.ui.postprocess.offline_config import load_conversion_config, write_dataset_files
+from .qt_app.ui.postprocess.postprocess_options import image_size_problem
 from .outcomes import END_REASONS, UNLABELLED_CHOICES
 from .qt_app.ui.postprocess.yaml_driven_converter import YAMLDrivenConverter, natural_key
 
@@ -57,12 +58,25 @@ def build_parser() -> argparse.ArgumentParser:
         help="robomimic: output .h5 file; lerobot: dataset directory (must not exist or be empty)",
     )
     ap.add_argument("--task", help="LeRobot task text (overrides postprocess_config.yaml / dataset_name)")
+    ap.add_argument("--image-size", type=_image_size, metavar="WxH",
+                    help="resize every camera to W x H (even), e.g. 320x180; the deploy files resize live images the "
+                         "same way (default: images.size of the options file, else the recorded size)")
     ap.add_argument("--check", action="store_true", help="write nothing: print what the conversion would do")
     ap.add_argument("--outcomes", type=_outcome_list, metavar="success[,failure]",
                     help="convert only demos with these outcome labels (default: all; see relay-d-label)")
     ap.add_argument("--unlabelled-as", choices=UNLABELLED_CHOICES, default="success",
                     help="what an unlabelled demo counts as (default: success, as before labels existed)")
     return ap
+
+
+def _image_size(text: str):
+    try:
+        size = [int(v) for v in text.lower().split("x")]
+    except ValueError:
+        size = text
+    if image_size_problem(size):
+        raise argparse.ArgumentTypeError(f"'{text}': give WIDTHxHEIGHT, both even, e.g. 320x180")
+    return tuple(size)
 
 
 def _outcome_list(text: str):
@@ -118,7 +132,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         return _fail("no .h5 files found in the given inputs", EXIT_USAGE)
 
     converter = YAMLDrivenConverter(data_config=parser.yaml_data["config"])
-    converter.options = options
+    converter.options = options.with_image_size(args.image_size) if args.image_size else options
     converter.outcome_filter, converter.unlabelled_as = args.outcomes, args.unlabelled_as
 
     if args.check:
@@ -157,7 +171,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     # The configs used and action_dispatcher/, like the GUI: next to the .h5, above the LeRobot folder.
     try:
-        write_dataset_files(dest_dir, parser, options.source)
+        write_dataset_files(dest_dir, parser, options.source, converter.options.image_size())
     except Exception as e:
         print(f"warning: the dataset was converted, but some extra files (config copies / action_dispatcher files) "
               f"could not be written: {str(e) or type(e).__name__}", file=sys.stderr)

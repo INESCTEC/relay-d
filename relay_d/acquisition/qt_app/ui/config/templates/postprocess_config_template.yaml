@@ -33,3 +33,13 @@ postprocess:
     # state_streams:                   # optional: which output.streams make up
     #   - robot_joint_pos              # observation.state, in this order
     #   - eef_translation              # (default: all numeric streams, in declaration order)
+
+
+  # ---------------------------------------------------------------------------
+  # images — both formats. Optional: without it every camera keeps its recorded size.
+  # ---------------------------------------------------------------------------
+  # images:
+  #   size: [320, 180]   # width, height (even): every camera (rgb and depth) resized when converting.
+  #                      # The size also goes into action_dispatcher/obs_config.yaml (`resize:`), so inference
+  #                      # resizes the live images the same way. Policies use ~84-256 px: 1080p only costs disk.
+  #                      # Keep the recordings: converting again at another size needs no new demos.

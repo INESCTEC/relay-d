@@ -12,6 +12,7 @@ from typing import Dict, List, Any, Optional, Tuple, Set
 from relay_d.utils.coloring_logger import logger
 from relay_d.utils import user_settings
 from relay_d.utils.config_loader import explicit_modalities, output_bridge_map
+from relay_d.utils.ros_media_codec import ResizedFrames
 from relay_d.utils.numerics import RATE_TOLERANCE, median_rate, quat_to_euler, stream_entry
 from relay_d.acquisition.qt_app.ui.config.builder.config_check import normalization_error, stream_width
 from .postprocess_options import FORMAT_SUFFIX, PostprocessOptions, removed_key_errors
@@ -885,6 +886,9 @@ class YAMLDrivenConverter:
             if key not in self._excluded_keys and key not in obs:
                 shape, dtype = self._shape_cache[key]
                 kept = np.dtype(dtype) == np.uint8 or key in self._modality_map  # else read as float32
+                if kept and self._resized(key, (0,) + tuple(shape)):
+                    w, h = self.options.image_size()
+                    shape = (h, w) + tuple(shape[2:])
                 obs[key] = (shape, np.dtype(dtype) if kept else np.dtype(np.float32))
         widths = [(k, (obs[k][0] or (1,))[0] if k in obs else 0) for k in self.data_config.get("actions_to_extract", [])]
         dim = sum(w for _, w in widths)
@@ -1022,7 +1026,7 @@ class YAMLDrivenConverter:
         images: Dict[str, np.ndarray] = {}
         numeric: Dict[str, np.ndarray] = {}
         for key, arr in obs.items():
-            if not isinstance(arr, h5py.Dataset):  # a camera stays an h5py dataset: the writer reads it in slices
+            if not isinstance(arr, (h5py.Dataset, ResizedFrames)):  # a camera stays lazy: the writer reads slices
                 arr = np.asarray(arr)
             modality = self._modality_map.get(key)
             if modality in ("depth", "scan"):
@@ -1196,12 +1200,19 @@ class YAMLDrivenConverter:
                 is_image = dataset.dtype == np.uint8 or obs_key in self._modality_map
                 # Images stay in the (open) recording and are copied a few frames at a time when written.
                 raw = dataset if is_image else np.array(dataset, dtype=np.float32)
+                if is_image and self._resized(obs_key, dataset.shape):
+                    raw = ResizedFrames(dataset, self.options.image_size(), self._modality_map.get(obs_key) == "depth")
 
                 demo["obs"][obs_key] = raw
                 continue
 
             # _demo_problem skips a demo missing any input, so this is a bug, never a demo to fill with zeros
             raise ValueError(f"'{obs_key}' not found in {demo_name}")
+
+    def _resized(self, key: str, shape) -> bool:
+        """True if camera ``key`` (frames of ``shape``, N first) is resized: an image size is set and it is an image
+        (rgb or depth), not a point cloud. Inference resizes the same inputs (obs_config ``resize``)."""
+        return bool(self.options.image_size()) and self._modality_map.get(key) != "scan" and len(shape) >= 3
 
     def _convert_single_demo(
         self,
@@ -1261,7 +1272,7 @@ class YAMLDrivenConverter:
                 # Per-frame chunking for efficient sequential reads during training
                 kwargs["chunks"] = (1,) + data.shape[1:]
 
-            if isinstance(data, h5py.Dataset):  # a camera still in the recording: copy raw chunks or in slices
+            if isinstance(data, (h5py.Dataset, ResizedFrames)):  # a camera still in the recording: copied in slices
                 out = grp.create_dataset(key, shape=data.shape, **kwargs)
                 self._copy_h5_dataset(data, out)
             else:

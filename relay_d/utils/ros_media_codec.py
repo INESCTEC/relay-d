@@ -154,3 +154,40 @@ def decode_organized_pointcloud(pc_msg):
     except Exception as e:
         logger.error(f"Error decoding pointcloud message: {e}")
         return None
+
+
+def resize_image(img: np.ndarray, size, depth: bool = False) -> np.ndarray:
+    """``img`` (H, W[, C]) at ``size`` = (width, height): the one resize of both the conversion
+    (postprocess ``images.size``) and live inference (obs_config ``resize``), so a policy sees the same pixels.
+    Colour is averaged (INTER_AREA); depth takes the nearest pixel, never a mix of two distances."""
+    import cv2
+
+    w, h = int(size[0]), int(size[1])
+    if img.shape[0] == h and img.shape[1] == w:
+        return img
+    out = cv2.resize(np.ascontiguousarray(img), (w, h), interpolation=cv2.INTER_NEAREST if depth else cv2.INTER_AREA)
+    return out.reshape((h, w) + img.shape[2:])  # cv2 drops a trailing channel axis of 1
+
+
+class ResizedFrames:
+    """(N, H, W[, C]) frames of ``src`` (an h5py dataset or array) resized on read, a few at a time: a camera
+    episode is never in RAM whole. ``chunks`` None: never byte-copied as raw chunks."""
+
+    chunks = None
+
+    def __init__(self, src, size, depth: bool = False):
+        self.src, self.size, self.depth = src, (int(size[0]), int(size[1])), depth
+        self.dtype, self.ndim = np.dtype(src.dtype), len(src.shape)
+        self.shape = (src.shape[0], self.size[1], self.size[0]) + tuple(src.shape[3:])
+
+    def __len__(self):
+        return self.shape[0]
+
+    def __getitem__(self, idx):
+        frames = np.asarray(self.src[idx])
+        if frames.ndim == self.ndim - 1:  # one frame
+            return resize_image(frames, self.size, self.depth)
+        out = np.empty((len(frames),) + self.shape[1:], self.dtype)
+        for i, frame in enumerate(frames):
+            out[i] = resize_image(frame, self.size, self.depth)
+        return out

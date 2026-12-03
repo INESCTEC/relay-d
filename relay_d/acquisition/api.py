@@ -235,7 +235,8 @@ class AppAPI:
                 return False
             logger.info(f"{self._yaml_converter.conversion_summary()} -> {output_path}")
             try:
-                write_dataset_files(output_dir, self._conversion_parser, self._yaml_converter.options.source)
+                write_dataset_files(output_dir, self._conversion_parser, self._yaml_converter.options.source,
+                                    self._yaml_converter.options.image_size())
             except Exception as e:
                 logger.warning(
                     "The dataset was converted, but some extra files (config copies / action_dispatcher files) "

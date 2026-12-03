@@ -380,5 +380,7 @@ config:
     # Backends: see the note at the top of this file.
     # agentview_image:
     #   source: camera_rgb
+    #   resize: [320, 180]   # optional [width, height]: written by the conversion when it resized the cameras
+    #                        # (postprocess images.size); the live image is resized the same way. Image only.
     # agentview_pointcloud:
     #   source: camera_pointcloud
