@@ -45,13 +45,30 @@ def _check_dataset(path: str) -> None:
         raise PrepareError(f"{path} could not be read: {e}") from e
 
 
-def default_runner(checkpoint: str, device: str = "cpu", python: Optional[str] = None):
+def obs_config_state_order(dataset: str) -> Optional[List[str]]:
+    """The vector observations of the obs_config.yaml written next to a converted dataset, in its order (the camera
+    ones have a ``source:``): what live inference falls back on for a LeRobot policy's state when the policy's training
+    dataset has moved (train_config.json still names its old place)."""
+    import yaml
+
+    path = os.path.join(os.path.dirname(os.path.abspath(dataset)), "action_dispatcher", "obs_config.yaml")
+    try:
+        with open(path) as f:
+            observations = (yaml.safe_load(f) or {}).get("config", {}).get("observations") or {}
+    except (OSError, yaml.YAMLError):
+        return None
+    return [k for k, v in observations.items() if not (isinstance(v, dict) and "source" in v)] or None
+
+
+def default_runner(checkpoint: str, device: str = "cpu", python: Optional[str] = None,
+                   fallback_state_keys: Optional[List[str]] = None):
     """The policy in its own worker process (its venv), as lfd-inference-node runs it."""
     from relay_d.dispatch.api import detect_backend
     from relay_d.dispatch.remote_runner import SubprocessPolicyRunner
 
     kwargs = {"python_executable": python} if python else {}
-    return SubprocessPolicyRunner(backend=detect_backend(checkpoint), checkpoint=checkpoint, device=device, **kwargs)
+    return SubprocessPolicyRunner(backend=detect_backend(checkpoint), checkpoint=checkpoint, device=device,
+                                  fallback_state_keys=fallback_state_keys, **kwargs)
 
 
 def prepare(dataset: str, checkpoint: str, output: Optional[str] = None, device: str = "cpu",
@@ -61,7 +78,8 @@ def prepare(dataset: str, checkpoint: str, output: Optional[str] = None, device:
     output = output or os.path.splitext(dataset)[0] + ".prepare.h5"
     if os.path.exists(output):
         raise PrepareError(f"{output} already exists; not overwriting it")
-    runner = (runner_factory or default_runner)(checkpoint, device)
+    runner = (runner_factory(checkpoint, device) if runner_factory else
+              default_runner(checkpoint, device, fallback_state_keys=obs_config_state_order(dataset)))
     partial = output + ".partial"
     try:
         with h5py.File(dataset, "r") as src:

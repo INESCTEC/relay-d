@@ -242,3 +242,14 @@ def test_cli_env_status_and_start(tmp_path, monkeypatch, capsys, settings_file):
     assert main(["env", "--status"]) == 0 and started == []
     assert "rl environment: missing; RL runs with " + sys.executable in capsys.readouterr().out
     assert main(["env"]) == 0 and started == [("rl", False)]
+
+
+def test_the_obs_config_next_to_the_dataset_gives_the_fallback_state_order(tmp_path):
+    import yaml
+
+    (tmp_path / "action_dispatcher").mkdir()
+    (tmp_path / "action_dispatcher" / "obs_config.yaml").write_text(yaml.safe_dump({"config": {"observations": {
+        "joints": ["joint_states.position[:]"], "cam": {"source": "image_oak"}, "eef": ["tf.x", "tf.y"]}}},
+        sort_keys=False))
+    assert rp.obs_config_state_order(str(tmp_path / "ds.h5")) == ["joints", "eef"]  # file order, cameras out
+    assert rp.obs_config_state_order(str(tmp_path / "elsewhere" / "ds.h5")) is None
