@@ -217,6 +217,44 @@ selected recordings stops the conversion and names the streams the recordings do
 recorded with another config or `recording_frequency` is skipped with that config named. The page adds recordings by file or by folder
 (recursive, like `--input`), drops selected ones with **Remove selected** or the Delete key (nothing is deleted from disk), and its Convert button says how many demos will be converted.
 
+### Labelling demos as success or failure
+
+Any recorded demo can carry an **outcome label**, stored inside its `.h5` (attributes of `data/<demo>/metadata`), so it
+travels with the file when demos are moved or merged:
+- **Review page:** select a demo, then **✔ Success**, **✖ Failure** or **Clear**. The list shows the label next to the
+  validation status, and a filter shows only one outcome.
+- **Record page:** with the setting *Ask success / failure after each demo* (Recording group, off by default), Stop asks
+  Success / Failure / Later.
+- **`relay-d-label`:**
+
+  ```bash
+  relay-d-label set rec.h5 --outcome success
+  relay-d-label set rec.h5::demo_1 --outcome failure --reason timeout --note "stopped before the end"
+  relay-d-label list recordings/                        # every demo, its label, the counts
+  relay-d-label export recordings/ --format csv --output labels.csv
+  ```
+
+- **Scripts:** `AppAPI.set_outcome(path, "success" | "failure", end_reason, **extras)`, or
+  `relay_d.acquisition.outcomes.set_outcome` (h5py only, no ROS).
+
+A failure says how it ended:
+- `failure`: it really failed (terminal).
+- `timeout` / `operator_stop` / `safety_stop`: stopped before the end (truncated).
+
+An automatic label (`classifier`, `physical_check`) never replaces one set by a person unless forced.
+
+**Conversion reads the labels** (`relay-d-convert`, the Post-process page, `AppAPI`):
+- **Rewards / dones** of the last step:
+  - success: reward 1, done 1;
+  - failure: reward 0, done 1;
+  - stopped before the end: reward 0, **done 0**.
+- **`--outcomes success`** (Post-process: *Convert: Successes only*) converts only the successes. Excluded demos are
+  counted apart from failed ones.
+- **`--unlabelled-as success|failure|exclude`** says what an unlabelled demo counts as. The default, `success`, gives
+  exactly the output of earlier releases.
+- Each converted robomimic demo keeps `source_file`, `source_demo`, `outcome` and `end_reason` attributes.
+- LeRobot datasets get the same filter; reward / done columns are not written yet.
+
 ### Running inference on the robot
 
 Two policy backends, picked from the checkpoint (`--backend auto`, the default) or set with `--backend robomimic|lerobot`:

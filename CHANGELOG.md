@@ -41,6 +41,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Start refuses to record** while an input cannot be subscribed (it was left out of the demo silently).
 
 ### Added
+- **Outcome labels (success / failure) on recorded demos**, stored inside each `.h5` (attributes of
+  `data/<demo>/metadata`):
+  - **Where to set them:** Review page buttons and filter, an optional question after Stop (setting *Ask success /
+    failure after each demo*, off by default), the new `relay-d-label` CLI (set / list / export JSON or CSV), and
+    `AppAPI.set_outcome`.
+  - **How conversions use them:** `--outcomes` / *Convert: ...* converts only the chosen outcomes (e.g. successes, for
+    filtered BC). `--unlabelled-as` says what an unlabelled demo counts as. robomimic rewards / dones of the last step
+    follow the label (a stop before the end is not terminal), and converted demos keep `source_file`, `source_demo`,
+    `outcome` and `end_reason`.
+  - **Unlabelled recordings convert exactly as before**, pinned by a test fingerprint of the robomimic and LeRobot
+    output.
 - **Image augmentation for training:** `relay-d-train --augment`, or **Augment images while training** on the Train tab. robomimic
   gets a random crop of 90% of each camera image (`CropRandomizer`; the model centre-crops by itself at inference) and colour jitter with LeRobot's ranges (`ColorRandomizer`:
   brightness 0.2, contrast 0.2, saturation 0.5, hue 0.05; none at inference). LeRobot turns on
