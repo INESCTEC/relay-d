@@ -185,6 +185,24 @@ def test_the_demo_being_recorded_cannot_be_deleted(tmp_path):
     assert api.delete_demo(str(live)) and not live.exists()
 
 
+def test_set_outcome_labels_a_saved_demo_but_not_the_one_being_recorded(tmp_path):
+    from relay_d.acquisition import outcomes
+    from helpers import write_recording
+
+    api = _recording_api()
+    live = tmp_path / "stack_1.h5"
+    write_recording(live, [4])
+    api._data_recorder.h5_file, api._data_recorder.h5_file_path = object(), str(live)  # open for writing
+    assert api.set_outcome(str(live), "success") is False and not outcomes.read_outcome(str(live)).labelled
+    api._data_recorder.h5_file = None  # saved and closed (also a demo stop_recording reported incomplete)
+    assert api.set_outcome(str(live), "failure", "timeout", peak_tcp_force_n=12.5)
+    o = outcomes.read_outcome(str(live))
+    assert (o.outcome, o.end_reason, o.source, o.extras) == ("failure", "timeout", "operator_key", {"peak_tcp_force_n": 12.5})
+    assert api.set_outcome(str(live), "maybe") is False  # refused, logged, file unchanged
+    assert outcomes.read_outcome(str(live)).outcome == "failure"
+    assert api.set_outcome(str(tmp_path / "missing.h5"), "success") is False
+
+
 # --- the GUI's behaviour, kept by the API
 
 

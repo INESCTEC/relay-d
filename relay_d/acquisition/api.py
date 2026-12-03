@@ -16,6 +16,7 @@ from .qt_app.ui.postprocess.offline_config import load_conversion_config, write_
 from .qt_app.ui.postprocess.postprocess_options import dataset_output_paths
 from .qt_app.ui.review.demo_validator import CheckStatus, DemoValidator
 from .qt_app.utils.demo_file_ops import delete_demo_file
+from . import outcomes
 from relay_d.utils import user_settings
 from relay_d.utils.coloring_logger import logger
 
@@ -181,6 +182,24 @@ class AppAPI:
             return False
         path = os.path.abspath(file_path)  # a relative path names the same demo
         self._session_h5_files = [p for p in self._session_h5_files if os.path.abspath(p) != path]
+        return True
+
+    def set_outcome(self, file_path: str, outcome: Optional[str], end_reason: Optional[str] = None,
+                    source: str = "operator_key", demo: Optional[str] = None, force: bool = False, **extras) -> bool:
+        """Label a saved demo "success" / "failure" (None removes the label), inside its file: see
+        relay_d.acquisition.outcomes. False, with the reason logged, when refused (e.g. the demo being recorded)."""
+        rec = self._data_recorder
+        if getattr(rec, "h5_file", None) is not None and \
+                os.path.abspath(file_path or "") == os.path.abspath(getattr(rec, "h5_file_path", None) or ""):
+            logger.error(f"Not labelling {file_path}: it is the demo being recorded. Stop the recording first.")
+            return False
+        try:
+            label = outcomes.set_outcome(file_path, outcome, end_reason, source, demo, force, **extras)
+        except outcomes.OutcomeError as e:
+            logger.error(f"Label not written: {e}")
+            return False
+        logger.info(f"Labelled {os.path.basename(file_path)}: {label.outcome or 'unlabelled'}"
+                    + (f" ({label.end_reason})" if label.end_reason not in (None, label.outcome) else ""))
         return True
 
     @staticmethod
