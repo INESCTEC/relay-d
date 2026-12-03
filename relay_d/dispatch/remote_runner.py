@@ -100,7 +100,13 @@ class SubprocessPolicyRunner:
         connect_timeout: float = 30.0,
         step_timeout: float = 30.0,
         init_timeout: float = 300.0,
+        env: Optional[str] = None,
+        options: Optional[Dict] = None,
     ):
+        """``backend``: "robomimic", "lerobot", or "module:Class" for any class with the runner interface
+        (``obs_keys``, ``action_dim``, ``fps``, ``chunk_steps``, ``reset()``, ``get_action()``; built as
+        ``Class(checkpoint, device=..., **options)``). ``env``: whose environment's Python runs the worker (the
+        ``python_<env>`` setting, else ~/.relayd/envs/<env>); default: the backend's. ``options``: JSON-able."""
         self._closed = False
         self._backend = backend
         self._step_timeout = float(step_timeout)
@@ -124,7 +130,7 @@ class SubprocessPolicyRunner:
             self._server_sock.listen(1)
             self._server_sock.setblocking(False)
 
-            py = _worker_python(backend, python_executable)
+            py = _worker_python(env or backend, python_executable)
             cmd = [py, "-m", worker_module, "--socket", self._sock_path, "--parent-pid", str(os.getpid())]
             logger.info(f"[SubprocessPolicyRunner] Spawning {backend} worker with {py}")
             self._proc = subprocess.Popen(cmd, env=_worker_env())
@@ -153,6 +159,7 @@ class SubprocessPolicyRunner:
                     "state_keys": state_keys,
                     "fallback_state_keys": fallback_state_keys,
                     "task": task,
+                    "options": options or {},
                 },
                 timeout=self._init_timeout,
             )
