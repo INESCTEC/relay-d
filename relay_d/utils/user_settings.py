@@ -64,6 +64,9 @@ SETTINGS: Tuple[Setting, ...] = (
     _s("rec_default_max_buffer_mb", "Recording", "Default memory buffer (MB)", "int", 4096,
        "Camera and point-cloud frames stream to disk in the background; this limits the in-flight memory queue if disk writes fall behind. Used when the config has no max_buffer_mb.",
        minimum=64, maximum=1_000_000),
+    _s("record_ask_outcome", "Recording", "Ask success / failure after each demo", "bool", False,
+       "After Stop, ask whether the demo succeeded. The answer is stored inside the recording (its outcome label: "
+       "conversions can keep only the successes)."),
     _s("rec_warmup_s", "Recording", "Warm-up wait before recording (s)", "float", 2.0,
        "Time to wait for every input to deliver a first sample after Start.", minimum=0.0, maximum=60.0),
     _s("session_folder_format", "Recording", "Session folder name format", "text", "%Y-%m-%d_%H-%M-%S",

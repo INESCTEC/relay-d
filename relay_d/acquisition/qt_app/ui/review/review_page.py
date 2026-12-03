@@ -18,6 +18,7 @@ from PyQt5.QtWidgets import (
     QPushButton,
     QButtonGroup,
     QStackedWidget,
+    QComboBox,
     QListWidget,
     QListWidgetItem,
     QTextEdit,
@@ -33,6 +34,7 @@ from PyQt5.QtWidgets import (
 from PyQt5.QtCore import Qt, QTimer
 from PyQt5.QtGui import QImage, QPixmap, QColor, QBrush, QFontDatabase
 
+from relay_d.acquisition import outcomes
 from relay_d.utils import user_settings
 from relay_d.utils.coloring_logger import logger
 from ..page_style import add_page_header, page_layout
@@ -46,6 +48,10 @@ _STATUS_COLORS = {
     CheckStatus.WARN: "#D97706",
     CheckStatus.FAIL: "#DC2626",
 }
+
+_OUTCOME_ROLE = Qt.UserRole + 1  # "success" | "failure" | "unlabelled"
+_OUTCOME_TAGS = {"success": "  \u2714 success", "failure": "  \u2716 failure", "unlabelled": ""}
+_OUTCOME_FILTERS = (("All demos", None), ("Success", "success"), ("Failure", "failure"), ("Unlabelled", "unlabelled"))
 
 _STATUS_LABELS = {
     CheckStatus.PASS: "PASS",
@@ -200,6 +206,24 @@ class ReviewPage:
         self.list_demos = QListWidget()
         self.list_demos.currentItemChanged.connect(self._on_demo_selected)
         sidebar_layout.addWidget(self.list_demos, 1)
+
+        # Outcome label of the selected demo, stored inside its recording (relay_d.acquisition.outcomes)
+        outcome_row = QHBoxLayout()
+        self.btn_success = QPushButton("\u2714 Success")
+        self.btn_failure = QPushButton("\u2716 Failure")
+        self.btn_clear_outcome = QPushButton("Clear")
+        for btn, value, tip in ((self.btn_success, "success", "Label the selected demo a success"),
+                                (self.btn_failure, "failure", "Label the selected demo a failure"),
+                                (self.btn_clear_outcome, None, "Remove its success / failure label")):
+            btn.setToolTip(tip + " (stored in the recording; conversions can keep only the successes).")
+            btn.clicked.connect(lambda _=False, v=value: self.label_selected_demo(v))
+            outcome_row.addWidget(btn)
+        sidebar_layout.addLayout(outcome_row)
+        self.combo_outcome_filter = QComboBox()
+        self.combo_outcome_filter.addItems([text for text, _ in _OUTCOME_FILTERS])
+        self.combo_outcome_filter.setToolTip("Show only the demos with this outcome label")
+        self.combo_outcome_filter.currentIndexChanged.connect(self._apply_outcome_filter)
+        sidebar_layout.addWidget(self.combo_outcome_filter)
 
         self.btn_delete = QPushButton("Delete / Reject Demo")
         self.btn_delete.clicked.connect(self.delete_selected_demo)
@@ -398,15 +422,12 @@ class ReviewPage:
                 continue
 
             self.demo_entries[path] = result
-            label = result.demo_name or os.path.basename(path)
-            status_label = _STATUS_LABELS[result.overall_status]
-            item = QListWidgetItem(
-                f"[{status_label}] {label}  "
-                f"({result.samples} samples, {result.duration:.2f}s)"
-            )
+            item = QListWidgetItem()
             item.setData(Qt.UserRole, path)
             item.setForeground(QBrush(QColor(_STATUS_COLORS[result.overall_status])))
+            self._set_item_text(item, self._outcome_of(path))
             self.list_demos.addItem(item)
+        self._apply_outcome_filter()
 
         if not paths:
             self.label_session.setText(f"Session: {self.session_dir} (no demos found)")
@@ -419,6 +440,50 @@ class ReviewPage:
         if current is None:
             return
         self.load_demo(current.data(Qt.UserRole))
+
+    @staticmethod
+    def _outcome_of(path) -> str:
+        """Outcome label of the demo this page shows (the file's first), "unlabelled" when none or unreadable."""
+        try:
+            with h5py.File(path, "r") as f:
+                _, group = first_demo(f)
+                return (outcomes.outcome_of_group(group).outcome if group is not None else None) or "unlabelled"
+        except OSError:
+            return "unlabelled"
+
+    def _set_item_text(self, item, outcome: str) -> None:
+        path = item.data(Qt.UserRole)
+        result = self.demo_entries[path]
+        label = result.demo_name or os.path.basename(path)
+        item.setText(f"[{_STATUS_LABELS[result.overall_status]}] {label}  "
+                     f"({result.samples} samples, {result.duration:.2f}s){_OUTCOME_TAGS[outcome]}")
+        item.setData(_OUTCOME_ROLE, outcome)
+
+    def _apply_outcome_filter(self, *_):
+        wanted = _OUTCOME_FILTERS[max(self.combo_outcome_filter.currentIndex(), 0)][1]
+        for row in range(self.list_demos.count()):
+            item = self.list_demos.item(row)
+            item.setHidden(wanted is not None and item.data(_OUTCOME_ROLE) != wanted)
+
+    def label_selected_demo(self, outcome):
+        """Store "success" / "failure" (None: no label) in the selected demo's recording. The file this page holds
+        open is closed for the write and opened again, so the view stays as it was."""
+        item = self.list_demos.currentItem()
+        if item is None:
+            CustomMessageBox.info("Select a demo to label first.", title="No Demo Selected")
+            return
+        path = item.data(Qt.UserRole)
+        self._close_current_file()
+        try:
+            with h5py.File(path, "r") as f:
+                demo, _ = first_demo(f)
+            outcomes.set_outcome(path, outcome, source="gui", demo=demo or None)
+        except (OSError, outcomes.OutcomeError) as e:
+            CustomMessageBox.error(f"The label was not saved:\n\n{e}", title="Label Not Saved")
+        finally:
+            self.load_demo(path)
+        self._set_item_text(item, self._outcome_of(path))
+        self._apply_outcome_filter()
 
     def load_demo(self, path):
         self._close_current_file()
@@ -796,6 +861,9 @@ class ReviewPage:
         for widget in (
             self.list_demos,
             self.btn_delete,
+            self.btn_success,
+            self.btn_failure,
+            self.btn_clear_outcome,
             self.btn_choose_session,
             self.btn_refresh,
             # Locked during playback so the user can't fight the live-synced

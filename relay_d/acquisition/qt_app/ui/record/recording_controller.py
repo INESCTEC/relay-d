@@ -1,7 +1,10 @@
+import os
 import time
 
 from PyQt5.QtCore import QTimer
 
+from relay_d.acquisition import outcomes
+from relay_d.utils import user_settings
 from relay_d.utils.coloring_logger import logger
 from relay_d.utils.tf_topic import TfTopicSubscriptionError
 
@@ -206,6 +209,8 @@ class RecordingController:
                             )
                     except Exception as e:
                         logger.error(f"Error validating demo: {e}")
+                    if user_settings.get("record_ask_outcome"):
+                        self.ask_outcome(file_path)
 
                 # Destroy all subscribers — they will be re-created on next recording start
                 self.topic_subscribers.clear_all_subscribers()
@@ -244,6 +249,18 @@ class RecordingController:
         except Exception as e:
             logger.error(f"Error stopping recording: {e}")
             return False
+
+    def ask_outcome(self, file_path: str) -> None:
+        """Ask whether the demo just saved succeeded and store the answer in it ("Later": no label)."""
+        answer = CustomMessageBox.choose(
+            f"Did this demo succeed?\n\n{os.path.basename(file_path)}", ["Success", "Failure", "Later"],
+            title="Demo outcome")
+        if answer not in ("Success", "Failure"):
+            return
+        try:
+            outcomes.set_outcome(file_path, answer.lower(), source="gui")
+        except outcomes.OutcomeError as e:
+            CustomMessageBox.error(f"The label was not saved:\n\n{e}", title="Demo outcome")
 
     def remove_session_file(self, path: str):
         """Prune a demo file from this session's tracked recordings (e.g. after deletion)."""
