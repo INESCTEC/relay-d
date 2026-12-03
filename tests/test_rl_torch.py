@@ -32,6 +32,8 @@ def test_sac_starts_at_zero_and_learns_a_one_step_task():
         sac = SAC(3, 2)
         s = torch.zeros(1, 3)
         assert sac.actor(s, explore=False)[0].abs().max().item() == 0.0  # mean 0: delta 0 before learning
+        sac.set_state_stats(np.zeros(3), np.zeros(3))  # a column constant in the demos: std floor + clip
+        assert sac.actor.normalise(torch.full((1, 3), 5.0)).abs().max().item() == 10.0
         # one step, done: the reward is best at action (0.6, -0.6)
         for i in range(1500):
             state = rng.normal(size=(128, 3)).astype(np.float32)

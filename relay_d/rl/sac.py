@@ -16,6 +16,7 @@ from torch import nn
 from torch.nn import functional as F
 
 LOG_STD_MIN, LOG_STD_MAX, LOG_STD_INIT = -5.0, 0.0, -2.0  # exploration starts at ~13% of max_delta
+NORM_CLIP = 10.0  # a column nearly constant in the demos (std ~0) must not blow up when episodes differ
 
 
 def _mlp(inp: int, out: int, hidden: int = 256) -> nn.Sequential:
@@ -34,9 +35,12 @@ class Actor(nn.Module):
         self.register_buffer("state_mean", torch.zeros(state_dim))
         self.register_buffer("state_std", torch.ones(state_dim))
 
+    def normalise(self, state: torch.Tensor) -> torch.Tensor:
+        return ((state - self.state_mean) / self.state_std).clamp(-NORM_CLIP, NORM_CLIP)
+
     def forward(self, state: torch.Tensor, explore: bool = True):
         """(normalised action in [-1, 1], its log-probability)."""
-        mean, log_std = self.body((state - self.state_mean) / self.state_std).chunk(2, dim=-1)
+        mean, log_std = self.body(self.normalise(state)).chunk(2, dim=-1)
         if not explore:
             return torch.tanh(mean), None
         std = log_std.clamp(LOG_STD_MIN, LOG_STD_MAX).exp()
@@ -77,7 +81,7 @@ class SAC:
         self.actor.state_std.copy_(torch.as_tensor(np.maximum(std, 1e-6), dtype=torch.float32))
 
     def _norm(self, s):
-        return (s - self.actor.state_mean) / self.actor.state_std
+        return self.actor.normalise(s)
 
     def update(self, batch: Dict[str, np.ndarray]) -> Dict[str, float]:
         """One gradient step on a batch of transitions: state, action (normalised), reward, next_state, done."""
@@ -108,7 +112,7 @@ class SAC:
         with torch.no_grad():
             for p, tp in zip(self.critic.parameters(), self.target.parameters(), strict=True):
                 tp.mul_(1 - self.tau).add_(self.tau * p)
-        return {"critic": float(critic_loss), "actor": float(actor_loss), "alpha": float(alpha)}
+        return {"critic": critic_loss.item(), "actor": actor_loss.item(), "alpha": alpha.item()}
 
 
 # --- actor versions on disk: actor_00001.pt, ... + latest.json (written last, so a reader never sees half a file)

@@ -13,6 +13,11 @@ class ResidualActor:
     def __init__(self, checkpoint, device="cpu", action_dim=None, max_delta=None):
         if not action_dim or not max_delta:
             raise ValueError("ResidualActor needs action_dim and max_delta (options)")
+        import torch
+
+        # one thread: fastest for this small network, and torch's default (every core, spinning) fights the learner
+        # and the base policy for the CPU: inference fell to under 1 Hz while the learner trained
+        torch.set_num_threads(1)
         self.folder, self.device = checkpoint, device
         self.max_delta = np.asarray(max_delta, dtype=np.float32)  # one value, or one per action column
         self.obs_keys = ["state", "explore"]

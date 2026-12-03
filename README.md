@@ -292,10 +292,20 @@ The episode loop for RL on a robot is in `relay_d.rl` too, without any robot cod
 
 A robot session drives it; for the UR5 that is `rl_session.py` in the robot's bringup.
 
-For the residual actor (next step) the pieces are there:
-- `relay-d-rl env` builds an `rl` environment with torch (or set `python_rl`).
-- The policy worker runs any model class in it (`SubprocessPolicyRunner(backend="module:Class", env="rl")`).
-- `launcher.start_job` starts a learner as a run that the Train page and `relay-d-train --list` follow.
+**Residual RL** (`relay_d.rl`): a small actor adds a correction to the imitation policy's action. The
+correction is bounded per column (`|delta| <= max_delta`), learnt by SAC, and exactly 0 before learning.
+- `sac.py`: the actor, the critics, and saving actor versions (`actor_NNNNN.pt` + `latest.json`).
+- `actor_worker.py`: the actor as a policy-worker runner, in the `rl` environment.
+- `residual_node.py`: the inference process. It sends `a_base + delta`, logs every step, and has the services
+  `/rl/start_episode` and `/rl/end_episode`.
+- `buffer.py`: episode files (the actor's steps paired with the recording; delta = the measured action −
+  `a_base`) and SAC transitions. Demos come in through `prepare` files, which now also hold the actor's `state`.
+- `learner.py` + `relay-d-rl learn --task task.yaml`: pre-trains on the demos, then learns from each new
+  episode, half demos and half episodes per batch. It runs as a listed, stoppable run.
+
+The `task.yaml` `residual:` section sets `max_delta`, the folder, the demo files and `eval_every`. `relay-d-rl env`
+builds the torch environment. The robot side (episodes, keys, safety) is the robot's own session, for the UR5
+`rl_session.py`.
 
 ### Running inference on the robot
 

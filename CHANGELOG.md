@@ -60,6 +60,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     --prepared`, where it disagrees with the recordings (per tenth of an episode, per demo, normalised per action
     column).
   - Needs neither ROS nor torch in the calling environment.
+- **Residual RL (step 6):**
+  - SAC actor / critics: correction bounded by `max_delta`, mean 0 at the start.
+  - The actor runs in the policy worker (`relay_d.rl.actor_worker:ResidualActor`).
+  - `relay_d.rl.residual_node`: `a_base + delta`, a step log, `/rl/start_episode` and `/rl/end_episode`.
+  - Episode files and SAC transitions (`relay_d.rl.buffer`; delta from the measured action).
+  - `relay_d.rl.learner` / `relay-d-rl learn` (pre-train on demos, then online; resumable).
+  - The `task.yaml` `residual:` section. `prepare` files now include the actor's `state`.
 - **Ground work for the RL actor (step 5):**
   - `ActionDispatcher.dispatch` / `InferenceSession.dispatch` return the action as sent (after `limits` /
     `max_step`), or None when nothing was sent. For diagnostics; what is sent is unchanged.

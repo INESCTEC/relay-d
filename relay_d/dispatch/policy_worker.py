@@ -207,7 +207,10 @@ def serve(socket_path: str, parent_pid: Optional[int] = None) -> int:
             cmd = req.get("cmd")
 
             if cmd == "shutdown":
-                send_frame(sock, {"ok": True})
+                try:
+                    send_frame(sock, {"ok": True})
+                except OSError:  # the parent stopped waiting (it is being killed): we are leaving anyway
+                    pass
                 break
 
             try:

@@ -41,6 +41,8 @@ def main(argv=None):
     p.add_argument("--utd", type=int, default=4, help="updates per new episode transition")
     p.add_argument("--batch", type=int, default=256)
     p.add_argument("--device", default="cpu")
+    p.add_argument("--threads", type=int, default=4, help="CPU threads for training: leave the rest to the robot's "
+                   "inference (torch's default takes every core)")
     p.add_argument("--poll", type=float, default=2.0, help="seconds between looks at --online")
     p.add_argument("--max-versions", type=int, default=0, help="stop after this many versions (0 = run until stopped)")
     args = p.parse_args(argv)
@@ -48,6 +50,8 @@ def main(argv=None):
     import torch
 
     from relay_d.rl.sac import SAC, save_actor
+
+    torch.set_num_threads(max(1, args.threads))
 
     rng = np.random.default_rng(0)
     offline = transitions(args.offline, args.max_delta)
