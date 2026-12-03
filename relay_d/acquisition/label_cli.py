@@ -36,7 +36,7 @@ def build_parser() -> argparse.ArgumentParser:
                         "= stopped before the end")
     s.add_argument("--note", help="free text, stored with the label")
     s.add_argument("--force", action="store_true", help="also replace a label set by a person (scripts / checks)")
-    s.add_argument("--source", default="cli", choices=oc.HUMAN_SOURCES + oc.AUTO_SOURCES, help=argparse.SUPPRESS)
+    s.add_argument("--source", default="cli", choices=oc.PROTECTED_SOURCES + oc.AUTO_SOURCES, help=argparse.SUPPRESS)
     for name, text in (("list", "show every demo and its label"), ("export", "write the labels as JSON or CSV")):
         p = sub.add_parser(name, help=text)
         p.add_argument("paths", nargs="+", help=".h5 files and/or folders (searched recursively)")

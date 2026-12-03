@@ -113,7 +113,7 @@ def test_removing_a_label(rec):
 
 def test_an_automatic_label_never_replaces_a_human_one_unless_forced(rec):
     oc.set_outcome(rec, "failure", source="gui")
-    with pytest.raises(oc.OutcomeError, match="person"):
+    with pytest.raises(oc.OutcomeError, match="gui"):
         oc.set_outcome(rec, "success", source="classifier")
     assert oc.read_outcome(rec).outcome == "failure"
     oc.set_outcome(rec, "success", source="classifier", force=True)
@@ -190,3 +190,10 @@ def test_list_counts_and_export(tmp_path, rec, rec2):
     assert oc.export([], "csv").splitlines() == ["file,demo,outcome,end_reason,source,time,extras"]
     with pytest.raises(oc.OutcomeError):
         oc.export(rows, "xml")
+
+
+def test_a_timeout_recorded_by_the_episode_loop_is_protected_too(rec):
+    oc.set_outcome(rec, "failure", "timeout", source="episode")
+    with pytest.raises(oc.OutcomeError, match="episode"):
+        oc.set_outcome(rec, "success", source="classifier")
+    oc.set_outcome(rec, "success", source="gui")  # a person may still change it

@@ -7,11 +7,12 @@ and the converters all use it).
     outcome         "success" | "failure"            (absent = unlabelled: converted as today, as a success)
     end_reason      success -> "success"; failure -> "failure" (terminal) or "timeout" / "operator_stop" /
                     "safety_stop" (truncated: the task could have gone on)
-    outcome_source  who decided: a person ("operator_key", "gui", "cli") or a check ("classifier", "physical_check")
+    outcome_source  who decided: a person ("operator_key", "gui", "cli"), the episode loop ("episode": a timeout or
+                    safety stop it saw), or a check ("classifier", "physical_check")
     outcome_time    ISO time of the label
     outcome_extras  JSON object: anything else (peak force, checkpoint, notes, ...)
 
-An automatic label never replaces a human one unless forced.
+An automatic label never replaces one set by a person or by the episode loop unless forced.
 """
 
 import csv
@@ -29,7 +30,9 @@ SUCCESS, FAILURE = "success", "failure"
 END_REASONS = {SUCCESS: ("success",), FAILURE: ("failure", "timeout", "operator_stop", "safety_stop")}
 TERMINAL_REASONS = ("success", "failure")
 HUMAN_SOURCES = ("operator_key", "gui", "cli")
+FACT_SOURCES = ("episode",)  # the episode loop recorded how it ended (timeout, safety stop): a fact, not a guess
 AUTO_SOURCES = ("classifier", "physical_check")
+PROTECTED_SOURCES = HUMAN_SOURCES + FACT_SOURCES  # an automatic label never replaces these unless forced
 UNLABELLED_CHOICES = (SUCCESS, FAILURE, "exclude")  # what a conversion counts an unlabelled demo as
 _KEYS = ("outcome", "end_reason", "outcome_source", "outcome_time", "outcome_extras")
 
@@ -127,8 +130,8 @@ def _jsonable(value):
 
 
 def _validate(outcome: Optional[str], end_reason: Optional[str], source: str) -> Optional[str]:
-    if source not in HUMAN_SOURCES + AUTO_SOURCES:
-        raise OutcomeError(f"source must be one of {', '.join(HUMAN_SOURCES + AUTO_SOURCES)}, not '{source}'")
+    if source not in PROTECTED_SOURCES + AUTO_SOURCES:
+        raise OutcomeError(f"source must be one of {', '.join(PROTECTED_SOURCES + AUTO_SOURCES)}, not '{source}'")
     if outcome is None:
         return None
     if outcome not in END_REASONS:
@@ -155,8 +158,8 @@ def set_outcome(path: str, outcome: Optional[str], end_reason: Optional[str] = N
             raise OutcomeError(f"{path} is a converted dataset: label the recordings it came from")
         name = _pick_demo(path, f, demo)
         old = outcome_of_group(f["data"][name])
-    if old.labelled and old.source in HUMAN_SOURCES and source in AUTO_SOURCES and not force:
-        raise OutcomeError(f"{path}::{name} was labelled '{old.outcome}' by a person ({old.source}): "
+    if old.labelled and old.source in PROTECTED_SOURCES and source in AUTO_SOURCES and not force:
+        raise OutcomeError(f"{path}::{name} was labelled '{old.outcome}' by {old.source}: "
                            f"an automatic label ({source}) does not replace it unless forced")
     new = Outcome(outcome, end_reason, source if outcome else None,
                   datetime.now().isoformat(timespec="seconds") if outcome else None,
