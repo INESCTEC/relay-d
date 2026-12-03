@@ -281,6 +281,17 @@ relay-d-rl report demos/ --prepared ds.prepare.h5    # ... plus where the policy
   - A sampling policy (GMM, diffusion) gives one sample per step.
 - **Filtered behaviour cloning** needs no new command: `relay-d-convert --outcomes success`, then `relay-d-train`.
 
+The episode loop for RL on a robot is in `relay_d.rl` too, without any robot code:
+- `config.py` reads and checks a **task.yaml**: the task, the base policy, the start pose, the time limit, the
+  safety limits. A typo fails before the arm moves.
+- `episode.py` holds the phases (start pose → policy ⇄ takeover → end), the timeout, and the takeover intervals.
+  It also says what each end means for the label:
+  - success / failure: terminal;
+  - timeout / safety stop: stopped before the end, labelled with the source `episode`, which an automatic check
+    cannot overwrite.
+
+A robot session drives it; for the UR5 that is `rl_session.py` in the robot's bringup.
+
 ### Running inference on the robot
 
 Two policy backends, picked from the checkpoint (`--backend auto`, the default) or set with `--backend robomimic|lerobot`:
