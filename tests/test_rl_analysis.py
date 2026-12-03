@@ -231,3 +231,14 @@ def test_rl_package_needs_neither_ros_nor_torch():
             "print([m for m in sys.modules if m.split('.')[0] in ('rclpy', 'torch', 'PyQt5')])")
     res = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
     assert res.returncode == 0 and res.stdout.strip() == "[]", res.stderr
+
+
+def test_cli_env_status_and_start(tmp_path, monkeypatch, capsys, settings_file):
+    from relay_d.training import envsetup
+
+    monkeypatch.setenv("RELAYD_ENVS_DIR", str(tmp_path))
+    started = []
+    monkeypatch.setattr(envsetup, "start", lambda fmt, terminal=True: started.append((fmt, terminal)))
+    assert main(["env", "--status"]) == 0 and started == []
+    assert "rl environment: missing; RL runs with " + sys.executable in capsys.readouterr().out
+    assert main(["env"]) == 0 and started == [("rl", False)]

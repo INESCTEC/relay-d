@@ -121,6 +121,9 @@ SETTINGS: Tuple[Setting, ...] = (
        "Interpreter that trains and runs robomimic policies (empty: the environment built by the Train tab, else the one running Relay-D)."),
     _s("python_lerobot", "Training", "Python for LeRobot", "file", "",
        "Interpreter that trains and runs LeRobot policies (empty: the environment built by the Train tab, else the one running Relay-D)."),
+    _s("python_rl", "Training", "Python for RL (actor / learner)", "file", "",
+       "Interpreter that runs the RL residual actor and learner (empty: the environment built by relay-d-rl env, "
+       "else the one running Relay-D)."),
     _s("train_use_terminal", "Training", "Open a terminal window for each run", "bool", True,
        "Off: runs in the background and logs to train.log."),
     _s("train_default_device", "Training", "Default training device", "choice", "cuda", "", ("cuda", "cpu")),

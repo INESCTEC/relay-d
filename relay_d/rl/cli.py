@@ -3,6 +3,7 @@
   relay-d-rl report attempts/ demos/                    # success rate per checkpoint, how attempts ended, odd demos
   relay-d-rl prepare --dataset ds.h5 --checkpoint model.pth   # policy replayed over a converted dataset
   relay-d-rl report demos/ --prepared ds.prepare.h5     # ... plus where the policy disagrees with the recordings
+  relay-d-rl env [--status]                             # build / check the rl environment (torch, for the actor)
 
 Filtered behaviour cloning needs no command of its own: relay-d-convert --outcomes success, then relay-d-train.
 Exit codes: 0 done, 1 refused (the reason is printed), 2 usage error.
@@ -31,7 +32,20 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--checkpoint", required=True, help="robomimic .pth or LeRobot pretrained_model folder")
     p.add_argument("--output", help="default: <dataset>.prepare.h5")
     p.add_argument("--device", default="cpu", choices=["cpu", "cuda"])
+    e = sub.add_parser("env", help="build (or update) the rl environment: torch for the residual actor / learner")
+    e.add_argument("--status", action="store_true", help="only say whether it is ready, and which Python runs RL")
     return ap
+
+
+def _env(args) -> int:
+    from relay_d.training import envsetup
+
+    env_dir = envsetup.default_env_dir("rl")
+    if not args.status:
+        envsetup.start("rl", terminal=False)
+        print(f"Building the rl environment in {env_dir} (a few GB, minutes). Follow: {envsetup._paths(env_dir)[0]}")
+    print(f"rl environment: {envsetup.status(env_dir)}; RL runs with {envsetup.python_for('rl')}")
+    return EXIT_OK
 
 
 def _report(args) -> int:
@@ -64,7 +78,7 @@ def _prepare(args) -> int:
 
 def main(argv: Optional[List[str]] = None) -> int:
     args = build_parser().parse_args(argv)
-    return {"report": _report, "prepare": _prepare}[args.command](args)
+    return {"report": _report, "prepare": _prepare, "env": _env}[args.command](args)
 
 
 if __name__ == "__main__":

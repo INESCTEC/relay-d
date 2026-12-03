@@ -57,6 +57,13 @@ ENVS = {
          _ROBOMIMIC_DEPS),
         "import robomimic.scripts.train, torch, cv2; print('robomimic ok, torch', torch.__version__, 'cuda', torch.cuda.is_available())",
     ),
+    # RL residual actor + learner (relay_d.rl): only torch and what relay_d.rl imports; Relay-D itself comes from
+    # the worker's PYTHONPATH, as for the policy workers. Same torch / numpy / h5py pins as robomimic.
+    "rl": EnvSpec(
+        "rl",
+        (_ROBOMIMIC_TORCH, ("numpy==2.5.4", "h5py==3.16.0", "PyYAML==6.0.3")),
+        "import torch, numpy, h5py, yaml; print('rl ok, torch', torch.__version__, 'cuda', torch.cuda.is_available())",
+    ),
 }
 
 _SCRIPT = """#!/usr/bin/env bash

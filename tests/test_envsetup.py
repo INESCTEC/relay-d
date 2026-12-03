@@ -10,7 +10,7 @@ from helpers import wait_until
 from relay_d.training import envsetup, launcher
 
 
-@pytest.mark.parametrize("fmt", ["lerobot", "robomimic"])
+@pytest.mark.parametrize("fmt", ["lerobot", "robomimic", "rl"])
 def test_scripts_quote_paths_skip_an_existing_env_and_are_valid_bash(tmp_path, fmt):
     env = tmp_path / "my envs" / fmt
     uv = envsetup.build_script(fmt, env, "/usr/bin/uv", "python3")
@@ -125,3 +125,14 @@ def test_env_dir_with_shell_characters_is_printed_not_run(tmp_path):
     line = next(x for x in envsetup.build_script("lerobot", env, None, "python3").splitlines() if x.startswith("echo \"Relay-D"))
     out = subprocess.run(["bash", "-c", line], cwd=tmp_path, capture_output=True, text=True, timeout=10)
     assert str(env) in out.stdout and not (tmp_path / "pwned").exists()
+
+
+def test_the_rl_environment_is_torch_and_what_relay_d_rl_imports(tmp_path, monkeypatch, settings_file):
+    from relay_d.utils import user_settings
+
+    rl = envsetup.build_script("rl", tmp_path / "rl", "/usr/bin/uv", "python3")
+    assert "torch==2.14.1 torchvision==0.29.1" in rl and "numpy==2.5.4 h5py==3.16.0 PyYAML==6.0.3" in rl
+    assert "robomimic" not in rl.replace("Relay-D", "") and "lerobot" not in rl
+    monkeypatch.setenv("RELAYD_ENVS_DIR", str(tmp_path))
+    user_settings.save({"python_rl": "/rl/python"})
+    assert envsetup.python_for("rl") == "/rl/python"
