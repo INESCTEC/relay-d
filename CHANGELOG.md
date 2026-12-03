@@ -53,6 +53,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     checks that the LeRobot library loads them and that ACT trains on such a dataset.
   - **Unlabelled recordings convert exactly as before**, pinned by a test fingerprint of the robomimic and LeRobot
     output.
+- **`relay-d-rl` (`relay_d.rl`), analysis before RL:**
+  - `report`: success rate per checkpoint from the outcome labels, how attempts ended, peak force, suspicious demos
+    (pauses, very long demos).
+  - `prepare`: the trained policy replayed over a converted dataset (`a_base`, `delta`), and with `report
+    --prepared`, where it disagrees with the recordings (per tenth of an episode, per demo, normalised per action
+    column).
+  - Needs neither ROS nor torch in the calling environment.
 - **Image augmentation for training:** `relay-d-train --augment`, or **Augment images while training** on the Train tab. robomimic
   gets a random crop of 90% of each camera image (`CropRandomizer`; the model centre-crops by itself at inference) and colour jitter with LeRobot's ranges (`ColorRandomizer`:
   brightness 0.2, contrast 0.2, saturation 0.5, hue 0.05; none at inference). LeRobot turns on

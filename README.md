@@ -257,6 +257,30 @@ An automatic label (`classifier`, `physical_check`) never replaces one set by a 
   also get `next.reward` (float32) and `next.done` (bool) per frame, the names LeRobot's own tools use. Without
   labels the dataset is exactly as before.
 
+### Before RL: what the recordings say (`relay-d-rl`)
+
+`relay_d.rl` holds the reinforcement-learning tools. So far they analyse recordings; there is no RL training yet.
+None of them needs ROS, a robot or torch in this environment.
+
+```bash
+relay-d-rl report attempts/ demos/                   # success rate per checkpoint, how attempts ended, odd demos
+relay-d-rl prepare --dataset ds.h5 --checkpoint model.pth    # the policy replayed over a converted dataset
+relay-d-rl report demos/ --prepared ds.prepare.h5    # ... plus where the policy disagrees with the recordings
+```
+
+- **`report`** reads the outcome labels and their extras (attempts recorded while a policy ran carry their
+  checkpoint) and gives:
+  - successes / failures / stops per checkpoint, success rate, peak force, safety stops;
+  - suspicious demos: still for over 1 s in the middle (idle at the start or end is ignored), or over 2x the
+    median success.
+- **`prepare`** runs the trained policy (robomimic or LeRobot, in its own worker like `lfd-inference-node`) over
+  every step of a converted robomimic dataset, from a reset per demo, and writes `a_base` (what it would do) and
+  `delta = action - a_base` (what was really done instead) to `<dataset>.prepare.h5`.
+  - `report --prepared` shows where they disagree: per tenth of an episode and per demo, as a % of each action's
+    range, so a 0..255 gripper does not drown the joints.
+  - A sampling policy (GMM, diffusion) gives one sample per step.
+- **Filtered behaviour cloning** needs no new command: `relay-d-convert --outcomes success`, then `relay-d-train`.
+
 ### Running inference on the robot
 
 Two policy backends, picked from the checkpoint (`--backend auto`, the default) or set with `--backend robomimic|lerobot`:
