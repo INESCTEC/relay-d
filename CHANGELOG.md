@@ -49,7 +49,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **How conversions use them:** `--outcomes` / *Convert: ...* converts only the chosen outcomes (e.g. successes, for
     filtered BC). `--unlabelled-as` says what an unlabelled demo counts as. robomimic rewards / dones of the last step
     follow the label (a stop before the end is not terminal), and converted demos keep `source_file`, `source_demo`,
-    `outcome` and `end_reason`.
+    `outcome` and `end_reason`. LeRobot datasets with labels get `next.reward` / `next.done` columns; a local test
+    checks that the LeRobot library loads them and that ACT trains on such a dataset.
   - **Unlabelled recordings convert exactly as before**, pinned by a test fingerprint of the robomimic and LeRobot
     output.
 - **Image augmentation for training:** `relay-d-train --augment`, or **Augment images while training** on the Train tab. robomimic

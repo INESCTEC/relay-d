@@ -597,6 +597,20 @@ class YAMLDrivenConverter:
             demo["rewards"], demo["dones"] = rewards, dones
         return label
 
+    def _has_outcome_rewards(self, files: List[str]) -> bool:
+        """LeRobot gets next.reward / next.done only when they can differ from "1 at the end" (some demo is labelled,
+        or unlabelled demos count as failures): unlabelled recordings keep the exact dataset of before."""
+        if self.unlabelled_as == "failure":
+            return True
+        for path in files:
+            try:
+                with h5py.File(path, "r") as f:
+                    if any(outcome_of_group(f["data"][n]).labelled for n in self._find_demo_groups(f)):
+                        return True
+            except OSError:
+                continue  # reported by the conversion loop
+        return False
+
     def _nothing_converted(self) -> str:
         if self.excluded_demos and not self.skipped_demos and not self.skipped_files:
             return (f"No demo has the selected outcome(s): {len(self.excluded_demos)} excluded "
@@ -713,6 +727,7 @@ class YAMLDrivenConverter:
                 video_crf=user_settings.get("lerobot_video_crf"),
                 video_preset=user_settings.get("lerobot_video_preset"),
                 video_gop=user_settings.get("lerobot_gop"),
+                with_rewards=self._has_outcome_rewards(sorted_files),
             ) as writer:
                 for file_path, raw_demo_name, demo_data in self._iter_convertible_demos(sorted_files, engine, fps, "read"):
                     try:
@@ -725,6 +740,7 @@ class YAMLDrivenConverter:
                             )
                             self.skipped_demos.append(f"{file_path}::{raw_demo_name}")
                             continue
+                        self._apply_outcome(demo, demo_data)
                         try:
                             state, state_names, images = self._lerobot_split_obs(
                                 demo, lerobot_cfg.get("state_streams")
@@ -738,6 +754,7 @@ class YAMLDrivenConverter:
                                 action_names=self._lerobot_action_names(
                                     demo["actions"].shape[1]
                                 ),
+                                **({"reward": demo["rewards"], "done": demo["dones"]} if writer.with_rewards else {}),
                             )
                         except LeRobotFatalError:
                             raise  # missing library or aborted dataset: every later episode would be wrong too
@@ -848,14 +865,16 @@ class YAMLDrivenConverter:
         report["total"] = len(report["demos"])
         report["converted"] = sum(d["ok"] for d in report["demos"])
         if not report["error"]:
-            report["output"] = self._output_preview(format_name, engine, report["converted"], freq)
+            labelled = self.unlabelled_as == "failure" or any(d["outcome"] != "unlabelled" for d in report["demos"])
+            report["output"] = self._output_preview(format_name, engine, report["converted"], freq, rewards=labelled)
             if any(d["outcome"] != "unlabelled" for d in report["demos"] if d["ok"]):
                 report["output"] = [[n, "(N,) float32, last step from the outcome label: reward 1 = success, "
                                      "done 0 = stopped before the end"] if n.endswith("rewards, dones") else [n, x]
                                     for n, x in report["output"]]
         return report
 
-    def _output_preview(self, format_name: str, engine: DataTransformEngine, demos: int, freq: float) -> List[List[str]]:
+    def _output_preview(self, format_name: str, engine: DataTransformEngine, demos: int, freq: float,
+                        rewards: bool = False) -> List[List[str]]:
         """[name, detail] rows of what the conversion writes, from the shape cache of _prepare_batch."""
         streams_cfg = self.data_config.get("output", {}).get("streams", {})
         obs: Dict[str, Tuple[Tuple[int, ...], np.dtype]] = {}  # key -> (feature shape, dtype) as written
@@ -890,7 +909,9 @@ class YAMLDrivenConverter:
                     + [[k, f"video 3x{a.shape[1]}x{a.shape[2]}"] for k, a in images.items()]
                     + [["action", _names_text(action_names) if action_names else actions], ["fps", f"{freq:g}"],
                        ["task", self._lerobot_task()], ["robot_type", str(cfg.get("robot_type") or "-")],
-                       ["episodes", str(demos)]])
+                       ["episodes", str(demos)]]
+                    + ([["next.reward, next.done", "float32 / bool per frame, from the outcome labels"]]
+                       if rewards else []))
 
         rows = [[f"data/demo_N/obs/{k}", f"(N{''.join(f', {x}' for x in s)}) {d}"] for k, (s, d) in obs.items()]
         splits = self.options.splits()

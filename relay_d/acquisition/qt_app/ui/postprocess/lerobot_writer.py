@@ -353,6 +353,7 @@ class LeRobotDatasetWriter:
         video_crf: int = _CRF,
         video_preset: str = _PRESET,
         video_gop: int = _GOP,
+        with_rewards: bool = False,
     ):
         check_dependencies(need_video=False)
         fps = int(fps)
@@ -374,6 +375,8 @@ class LeRobotDatasetWriter:
         self.video_max_mb = video_files_size_in_mb
         self.video_crf, self.video_preset, self.video_gop = int(video_crf), str(video_preset), int(video_gop)
         self.images_are_bgr = images_are_bgr
+        # next.reward (float32) / next.done (bool) columns, LeRobot's names for RL; only when the converter has labels
+        self.with_rewards = with_rewards
 
         self._features: Optional[Dict[str, Dict]] = None
         self._camera_keys: List[str] = []
@@ -417,6 +420,8 @@ class LeRobotDatasetWriter:
         task: str,
         state_names: Optional[Sequence[str]] = None,
         action_names: Optional[Sequence[str]] = None,
+        reward: Optional[np.ndarray] = None,
+        done: Optional[np.ndarray] = None,
     ) -> int:
         """Append one episode and return its episode_index.
 
@@ -425,6 +430,7 @@ class LeRobotDatasetWriter:
             action: (N, A) action.
             images: camera key -> (N, H, W, 3) uint8 frames (BGR unless ``images_are_bgr=False``).
             task:   natural-language task description.
+            reward, done: (N,) next.reward / next.done, required with ``with_rewards`` and refused without it.
         """
         if self._finalized:
             raise LeRobotWriterError("Writer already finalized")
@@ -444,6 +450,14 @@ class LeRobotDatasetWriter:
             bad = int((~np.isfinite(action).all(axis=1)).sum())
             raise LeRobotWriterError(f"action contains NaN/Inf in {bad} of {n} frame(s)")
 
+        if self.with_rewards != (reward is not None and done is not None):
+            raise LeRobotWriterError("reward and done are needed exactly when the writer has with_rewards")
+        if self.with_rewards:
+            reward = np.asarray(reward, dtype=np.float32).reshape(-1)
+            done = np.asarray(done).astype(bool).reshape(-1)
+            if len(reward) != n or len(done) != n:
+                raise LeRobotWriterError(f"reward ({len(reward)}) and done ({len(done)}) need one value per frame ({n})")
+
         images = {k: self._prepare_frames(k, v, n) for k, v in (images or {}).items()}
         if self._features is None:
             self._init_schema(state, action, images, state_names, action_names)
@@ -462,6 +476,8 @@ class LeRobotDatasetWriter:
             "index": np.arange(start, start + n, dtype=np.int64),
             "task_index": np.full(n, task_index, dtype=np.int64),
         }
+        if self.with_rewards:
+            cols["next.reward"], cols["next.done"] = reward, done
 
         stats = {name: _vector_stats(arr) for name, arr in cols.items()}
 
@@ -587,6 +603,9 @@ class LeRobotDatasetWriter:
             feats[key] = {"dtype": "float32", "shape": [1], "names": None}
         for key in ("frame_index", "episode_index", "index", "task_index"):
             feats[key] = {"dtype": "int64", "shape": [1], "names": None}
+        if self.with_rewards:  # as lerobot_eval writes them
+            feats["next.reward"] = {"dtype": "float32", "shape": [1], "names": None}
+            feats["next.done"] = {"dtype": "bool", "shape": [1], "names": None}
         self._features = feats
 
         def vec(dim):  # LeRobot reads a (1,) feature as a plain value, not a 1-element list
@@ -600,7 +619,7 @@ class LeRobotDatasetWriter:
             pa.field("episode_index", pa.int64()),
             pa.field("index", pa.int64()),
             pa.field("task_index", pa.int64()),
-        ]
+        ] + ([pa.field("next.reward", pa.float32()), pa.field("next.done", pa.bool_())] if self.with_rewards else [])
         self._arrow_schema = pa.schema(fields, metadata=_hf_metadata(feats))
 
     def _check_episode(self, state, action, images) -> None:

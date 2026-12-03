@@ -145,3 +145,63 @@ def test_cli_bad_outcome_options_exit_2(recs, cfg, args):
     with pytest.raises(SystemExit) as e:
         main(["--config", cfg, "--format", "robomimic", "--input", *recs, "--check", *args])
     assert e.value.code == 2
+
+
+# --- LeRobot next.reward / next.done
+
+
+def _lerobot(recs, out, **kw):
+    pytest.importorskip("av")
+    import pyarrow.parquet as pq
+
+    conv, ok = _convert(recs, out, fmt="lerobot", **kw)
+    assert ok, conv.last_error
+    info = json.loads((out / "meta/info.json").read_text())
+    data = pq.read_table(out / "data/chunk-000/file-000.parquet").to_pydict()
+    return info, data, json.loads((out / "meta/stats.json").read_text())
+
+
+def test_lerobot_reward_and_done_columns_follow_the_labels(recs, tmp_path):
+    info, data, stats = _lerobot(recs, tmp_path / "lr")
+    assert info["features"]["next.reward"] == {"dtype": "float32", "shape": [1], "names": None}  # as lerobot_eval
+    assert info["features"]["next.done"] == {"dtype": "bool", "shape": [1], "names": None}
+    by_episode = {}
+    for ep, r, d in zip(data["episode_index"], data["next.reward"], data["next.done"], strict=True):
+        by_episode.setdefault(ep, []).append((r, d))
+    # episodes in conversion order: a::demo_0 success, a::demo_1 timeout, b failure, c unlabelled
+    last = [steps[-1] for _, steps in sorted(by_episode.items())]
+    assert last == [(1.0, True), (0.0, False), (0.0, True), (1.0, True)]
+    assert all(r == 0.0 and d is False for steps in by_episode.values() for r, d in steps[:-1])
+    assert stats["next.reward"]["max"] == [1.0] and stats["next.done"]["min"] == [0.0]
+
+
+def test_lerobot_has_no_reward_columns_without_labels(tmp_path):
+    rec = tmp_path / "u.h5"
+    write_recording(rec, [4])
+    info, data, _ = _lerobot([str(rec)], tmp_path / "lr")
+    assert "next.reward" not in info["features"] and "next.reward" not in data  # the dataset of before
+    info, data, _ = _lerobot([str(rec)], tmp_path / "lr2", unlabelled_as="failure")
+    assert data["next.reward"] == [0.0] * 4 and data["next.done"][-1] is True
+
+
+def test_lerobot_check_preview_lists_the_reward_columns(recs, cfg, capsys):
+    assert main(["--config", cfg, "--format", "lerobot", "--input", *recs, "--check"]) == 0
+    assert "next.reward, next.done" in capsys.readouterr().out
+
+
+def test_the_writer_refuses_rewards_it_did_not_announce(tmp_path):
+    pytest.importorskip("av")
+    import numpy as np
+    from relay_d.acquisition.qt_app.ui.postprocess.lerobot_writer import LeRobotDatasetWriter, LeRobotWriterError
+
+    state, action = np.zeros((3, 2), np.float32), np.zeros((3, 1), np.float32)
+    with LeRobotDatasetWriter(tmp_path / "a", fps=10) as w:
+        with pytest.raises(LeRobotWriterError):
+            w.add_episode(state, action, None, "t", reward=np.zeros(3), done=np.zeros(3))
+        w.add_episode(state, action, None, "t")
+    with LeRobotDatasetWriter(tmp_path / "b", fps=10, with_rewards=True) as w:
+        with pytest.raises(LeRobotWriterError):
+            w.add_episode(state, action, None, "t")  # announced but missing
+        with pytest.raises(LeRobotWriterError):
+            w.add_episode(state, action, None, "t", reward=np.zeros(2), done=np.zeros(3))  # wrong length
+        w.add_episode(state, action, None, "t", reward=np.zeros(3), done=np.array([0, 0, 1]))

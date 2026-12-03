@@ -253,7 +253,9 @@ An automatic label (`classifier`, `physical_check`) never replaces one set by a 
 - **`--unlabelled-as success|failure|exclude`** says what an unlabelled demo counts as. The default, `success`, gives
   exactly the output of earlier releases.
 - Each converted robomimic demo keeps `source_file`, `source_demo`, `outcome` and `end_reason` attributes.
-- LeRobot datasets get the same filter; reward / done columns are not written yet.
+- LeRobot datasets get the same filter. When some demo is labelled (or unlabelled ones count as failures) they
+  also get `next.reward` (float32) and `next.done` (bool) per frame, the names LeRobot's own tools use. Without
+  labels the dataset is exactly as before.
 
 ### Running inference on the robot
 
