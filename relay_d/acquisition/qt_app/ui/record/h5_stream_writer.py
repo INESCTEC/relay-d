@@ -13,6 +13,8 @@ import json
 import queue
 import threading
 import time
+import zlib
+from concurrent.futures import ThreadPoolExecutor
 from typing import Dict, Optional, Set, Tuple
 
 import h5py
@@ -22,6 +24,9 @@ from relay_d.utils import user_settings
 from relay_d.utils.coloring_logger import logger
 
 _SENTINEL = object()
+# gzip runs on these threads, the writer only stores the compressed chunks: one thread compresses ~22 frames/s of
+# 720p RGB at level 4, two cameras at 30 Hz need 60. Behind, the queue grows during the demo and Stop waits for it.
+COMPRESS_THREADS = 4
 
 
 def is_streamable_sample(sample: Optional[dict]) -> bool:
@@ -89,6 +94,12 @@ class StreamingH5Writer:
         self._writes_since_flush = 0
         self._streamed_containers: Set[str] = set()
         self._counts: Dict[str, int] = {}
+        # Read once: every frame of the demo is compressed and stored with the same settings.
+        self._options = user_settings.h5_compression()
+        level = self._options.get("compression_opts") if self._options.get("compression") == "gzip" else None
+        self._gzip_level = level
+        self._pool = (ThreadPoolExecutor(COMPRESS_THREADS, thread_name_prefix=f"h5_gzip_{demo_name}")
+                      if level is not None else None)
 
         self._thread = threading.Thread(
             target=self._run, name=f"h5_stream_{demo_name}", daemon=True
@@ -125,7 +136,10 @@ class StreamingH5Writer:
             self._queued_bytes += nbytes
         self._streamed_containers.add(container_id)
         self._counts[container_id] = self._counts.get(container_id, 0) + repeat
-        self._queue.put((container_id, sample, repeat, nbytes))
+        # The chunk HDF5's deflate filter would write (zlib format), made now on the pool: zlib releases the GIL.
+        packed = (self._pool.submit(zlib.compress, np.ascontiguousarray(arr), self._gzip_level)
+                  if self._pool is not None else None)
+        self._queue.put((container_id, sample, repeat, nbytes, packed))
         return True
 
     def finish(
@@ -182,10 +196,10 @@ class StreamingH5Writer:
                 item = self._queue.get()
                 if item is _SENTINEL:
                     break
-                container_id, sample, repeat, nbytes = item
+                container_id, sample, repeat, nbytes, packed = item
                 try:
                     if self._error is None and not self._abort_flag:
-                        self._write_item(container_id, sample, repeat)
+                        self._write_item(container_id, sample, repeat, packed)
                 except Exception as exc:
                     self._error = exc
                     logger.error(f"StreamingH5Writer failed while writing '{container_id}': {exc}")
@@ -198,6 +212,9 @@ class StreamingH5Writer:
         except Exception as exc:
             self._error = self._error or exc
             logger.error(f"StreamingH5Writer fatal error: {exc}")
+        finally:
+            if self._pool is not None:
+                self._pool.shutdown(wait=False, cancel_futures=True)
 
     def _ensure_demo_group(self) -> h5py.Group:
         if self._demo_group is None:
@@ -209,7 +226,7 @@ class StreamingH5Writer:
         group = demo_group.require_group(container_id)
         data_type = sample["type"]
         state = _ContainerStreamState(data_type, group, arr.shape, arr.dtype)
-        options = user_settings.h5_compression()
+        options = self._options
 
         if data_type == "image":
             group.attrs["image_width"] = sample.get("width", 0)
@@ -235,7 +252,7 @@ class StreamingH5Writer:
         self._states[container_id] = state
         return state
 
-    def _write_item(self, container_id: str, sample: dict, repeat: int) -> None:
+    def _write_item(self, container_id: str, sample: dict, repeat: int, packed=None) -> None:
         arr = _sample_array(sample)
         state = self._states.get(container_id)
         if state is None:
@@ -245,8 +262,13 @@ class StreamingH5Writer:
             start = state.count
             new_len = start + repeat
             state.dataset.resize(new_len, axis=0)
-            for idx in range(start, new_len):
-                state.dataset[idx] = arr
+            if packed is not None and state.dataset.compression == "gzip" and not state.dataset.shuffle:
+                chunk = packed.result()  # compressed once, stored for every repeat of the frame
+                for idx in range(start, new_len):
+                    state.dataset.id.write_direct_chunk((idx,) + (0,) * arr.ndim, chunk)
+            else:
+                for idx in range(start, new_len):
+                    state.dataset[idx] = arr
             state.count = new_len
         elif state.data_type == "image":
             # Mid-demo resolution/dtype change: mirror the batch writer by saving per-frame datasets.
@@ -257,7 +279,7 @@ class StreamingH5Writer:
                     f"(expected {state.shape}/{state.dtype}, got {arr.shape}/{arr.dtype}); "
                     "saving mismatched frames individually"
                 )
-            options = user_settings.h5_compression()
+            options = self._options
             for offset in range(repeat):
                 state.group.create_dataset(f"image_{state.count + offset}", data=arr, **options)
             state.count += repeat

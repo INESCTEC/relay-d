@@ -21,9 +21,9 @@ def test_streaming_writer_stall_aware_finish_succeeds_when_progressing(tmp_path,
         writer = StreamingH5Writer(f, "demo_0", max_queue_bytes=16 * 1024**2)
         orig_write = writer._write_item
 
-        def slow_write(cid, sample, repeat):
+        def slow_write(cid, sample, repeat, packed=None):
             time.sleep(0.06)
-            return orig_write(cid, sample, repeat)
+            return orig_write(cid, sample, repeat, packed)
 
         monkeypatch.setattr(writer, "_write_item", slow_write)
         for i in range(6):

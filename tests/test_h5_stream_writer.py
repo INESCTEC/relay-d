@@ -214,3 +214,28 @@ def test_data_recorder_streams_images_caches_repeated_frames_and_validates(recor
 
     validation = DemoValidator().validate(rec.h5_file_path)
     assert validation.overall_status != CheckStatus.FAIL, validation.summary_text()
+
+
+@pytest.mark.parametrize("options", [{"compression": "gzip", "compression_opts": 4}, {"compression": "lzf"}, {}])
+def test_frames_compressed_on_the_pool_read_back_unchanged(tmp_path, monkeypatch, options):
+    """gzip frames are compressed on COMPRESS_THREADS and stored as raw chunks: h5py must read exactly the frames
+    (other compressions keep the plain write)."""
+    from relay_d.acquisition.qt_app.ui.record import h5_stream_writer as mod
+
+    monkeypatch.setattr(mod.user_settings, "h5_compression", lambda: dict(options))
+    rng = np.random.default_rng(0)
+    frames = [rng.integers(0, 255, (36, 64, 3), dtype=np.uint8) for _ in range(12)]
+    path = tmp_path / "demo.h5"
+    with h5py.File(path, "w") as f:
+        writer = StreamingH5Writer(f, "d", max_queue_bytes=64 * 1024**2)
+        assert (writer._pool is not None) == (options.get("compression") == "gzip")
+        for i, frame in enumerate(frames):
+            sample = _img(0, shape=frame.shape)
+            sample["data"] = frame
+            writer.enqueue("cam", sample, repeat=2 if i == 0 else 1)  # a leading repeat: one chunk, stored twice
+        ok, _, err = writer.finish()
+        assert ok and err is None
+    with h5py.File(path, "r") as f:
+        ds = f["data/d/cam/images"]
+        assert ds.compression == options.get("compression")
+        assert np.array_equal(ds[()], np.stack([frames[0]] + frames))
