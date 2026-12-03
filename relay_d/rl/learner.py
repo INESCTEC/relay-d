@@ -15,7 +15,7 @@ import time
 
 import numpy as np
 
-from relay_d.rl.buffer import transitions
+from relay_d.rl.buffer import BufferError, state_keys_of, transitions
 
 
 def _sample(data, n, rng):
@@ -55,7 +55,8 @@ def main(argv=None):
 
     rng = np.random.default_rng(0)
     offline = transitions(args.offline, args.max_delta)
-    seen, online = [], transitions([], args.max_delta)
+    keys = state_keys_of(args.offline)
+    seen, skipped, online = [], set(), transitions([], args.max_delta)
     resume = os.path.join(args.actor_dir, "learner.pt")
     sac, version, updates = None, 0, 0
     if os.path.exists(resume):
@@ -64,7 +65,8 @@ def main(argv=None):
         for name in ("actor", "critic", "target"):
             getattr(sac, name).load_state_dict(state[name])
         sac.log_alpha.data.fill_(state["log_alpha"])
-        version, updates, seen = state["version"], state["updates"], state["seen"]
+        version, updates = state["version"], state["updates"]
+        seen = [f for f in state["seen"] if os.path.exists(f)]  # an episode file deleted since: leave it out
         online = transitions(seen, args.max_delta)
         print(f"Resumed at version {version} ({updates} updates, {len(seen)} episodes)", flush=True)
 
@@ -90,7 +92,20 @@ def main(argv=None):
         return last
 
     while True:
-        new = sorted(set(glob.glob(os.path.join(args.online, "*.h5"))) - set(seen)) if args.online else []
+        found = sorted(set(glob.glob(os.path.join(args.online, "*.h5"))) - set(seen) - skipped) if args.online else []
+        new = []
+        for f in found:
+            try:
+                file_keys = state_keys_of([f])
+                if keys is not None and file_keys != keys:
+                    raise BufferError(f"its state {file_keys} is not the demos' {keys}")
+                transitions([f], args.max_delta)
+            except (BufferError, OSError, KeyError) as e:  # a bad file must not stop the learning: report, skip it
+                print(f"Skipped episode file {f}: {e}", flush=True)
+                skipped.add(f)
+                continue
+            keys = keys or file_keys
+            new.append(f)
         if new:
             seen += new
             online = transitions(seen, args.max_delta)

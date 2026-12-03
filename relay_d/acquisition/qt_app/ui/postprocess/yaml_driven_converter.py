@@ -478,7 +478,7 @@ class YAMLDrivenConverter:
                                     data_grp, out_name, converted
                                 )
                                 data_grp[out_name].attrs.update({  # where it came from, and its label
-                                    "source_file": os.path.abspath(file_path), "source_demo": raw_demo_name,
+                                    "source_file": os.path.basename(file_path), "source_demo": raw_demo_name,
                                     "outcome": label.outcome or "unlabelled", "end_reason": label.end_reason or "",
                                 })
                             except Exception as e:

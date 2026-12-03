@@ -100,3 +100,18 @@ def test_the_learner_pretrains_on_demos_then_learns_from_episodes_and_resumes(tm
     assert res.returncode == 0, res.stderr[-2000:]
     assert "Resumed at version 1" in res.stdout and "Actor version 2: +1 episode(s), 10 steps" in res.stdout
     assert sorted(os.listdir(actors)) == ["actor_00001.pt", "actor_00002.pt", "latest.json", "learner.pt"]
+
+
+def test_a_bad_episode_file_is_skipped_and_the_learner_goes_on(tmp_path):
+    demos = _data(tmp_path / "demos.prepare.h5")
+    online, actors = tmp_path / "episodes", tmp_path / "actors"
+    online.mkdir()
+    (online / "broken.h5").write_bytes(b"not hdf5")
+    _data(online / "other_state.h5", n_demos=1, steps=5, state_keys=("x", "z"))  # another obs config
+    _data(online / "good.h5", n_demos=1, steps=10)
+    cmd = [TORCH_PY, "-m", "relay_d.rl.learner", "--actor-dir", str(actors), "--max-delta", "0.02", "--offline", demos,
+           "--online", str(online), "--pretrain", "5", "--utd", "1", "--batch", "16", "--poll", "0.1", "--max-versions", "2"]
+    res = subprocess.run(cmd, capture_output=True, text=True, timeout=300, env={**os.environ, "PYTHONPATH": ROOT})
+    assert res.returncode == 0, res.stderr[-2000:]
+    assert "Skipped episode file" in res.stdout and "broken.h5" in res.stdout and "is not the demos'" in res.stdout
+    assert "Actor version 2: +1 episode(s), 10 steps" in res.stdout

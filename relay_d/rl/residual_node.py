@@ -75,6 +75,7 @@ class ResidualSession(InferenceSession):
 
     # --- the inference loop's thread
     def predict(self, obs=None):
+        t_obs = self.obs_node.get_clock().now().nanoseconds  # the step's time: its observation's, before inference
         if obs is None:
             obs = self.get_observation()
         with self._lock:
@@ -92,7 +93,7 @@ class ResidualSession(InferenceSession):
         out = self.actor.get_action({"state": state, "explore": np.array([float(self._explore)], np.float32)})
         delta, version = out[:-1], int(out[-1])
         with self._lock:
-            self._rows.append((self.obs_node.get_clock().now().nanoseconds, state, a_base, delta, version))
+            self._rows.append((t_obs, state, a_base, delta, version))
         return a_base + delta
 
     def close(self) -> None:

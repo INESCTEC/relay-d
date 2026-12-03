@@ -42,7 +42,7 @@ def _demos(path):
 def test_rewards_and_dones_follow_the_label(recs, tmp_path):
     conv, ok = _convert(recs, tmp_path / "ds.h5")
     assert ok and conv.converted_demos == 4 and not conv.excluded_demos
-    got = {(a["source_file"].rsplit("/", 1)[1], a["source_demo"]): (r, d, a["outcome"], a["end_reason"])
+    got = {(a["source_file"], a["source_demo"]): (r, d, a["outcome"], a["end_reason"])
            for r, d, a in _demos(tmp_path / "ds.h5").values()}
     expected = {  # (last reward, last done, outcome, end_reason)
         ("a.h5", "demo_0"): (1.0, 1.0, "success", "success"),

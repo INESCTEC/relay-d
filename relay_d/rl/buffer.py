@@ -49,6 +49,11 @@ def build_episode(segment: str, dataset: str, recording: str, out: str, label: O
     with h5py.File(dataset, "r") as f:
         g = f["data"][next(iter(f["data"]))]
         actions, reward, done = g["actions"][()], float(g["rewards"][-1]), float(g["dones"][-1])
+    if label and label.get("outcome"):  # the label decides: if writing it into the recording failed, the conversion
+        from relay_d.acquisition.outcomes import Outcome  # saw an unlabelled demo, i.e. a success
+
+        o = Outcome(label["outcome"], label.get("end_reason") or label["outcome"])
+        reward, done = o.reward, float(o.terminal)
     if len(actions) != len(rec_t):
         raise BufferError(f"{dataset}: {len(actions)} actions for {len(rec_t)} recorded samples")
     t = seg["t_ns"].astype(np.int64)
@@ -91,6 +96,20 @@ def convert_recording(recording: str, acquisition_config: str) -> str:
     if not conv.convert_multiple_files("robomimic", [recording], out):
         raise BufferError(f"{recording} could not be converted: {conv.last_error}")
     return out
+
+
+def state_keys_of(paths: Iterable[str]) -> Optional[List[str]]:
+    """The state_keys the files share (None for no files); BufferError if they differ or one has none."""
+    keys = None
+    for path in paths:
+        with h5py.File(path, "r") as f:
+            if "state_keys" not in f.attrs:
+                raise BufferError(f"{path}: no state_keys (a prepare file from before RL step 6? run prepare again)")
+            k = [str(x) for x in f.attrs["state_keys"]]
+        if keys is not None and k != keys:
+            raise BufferError(f"{path}: state {k} differs from {keys} in the other files")
+        keys = k
+    return keys
 
 
 def transitions(paths: Iterable[str], max_delta) -> Dict[str, np.ndarray]:

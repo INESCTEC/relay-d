@@ -257,3 +257,47 @@ def test_learn_starts_the_learner_as_a_run(tmp_path, monkeypatch, capsys):
     task.write_text(yaml.safe_dump(no_residual))
     assert cli.main(["learn", "--task", str(task)]) == 1
     json.dumps(started["meta"])  # run.json must be able to hold it
+
+
+# --- review findings
+
+
+def test_the_label_given_decides_reward_and_done(tmp_path):
+    """If writing the label into the recording failed, the conversion saw an unlabelled demo (= success):
+    the episode must still reach the learner as what it was."""
+    seg, ds, rec, _ = _episode_inputs(tmp_path, label=None)  # the recording has no label
+    out = str(tmp_path / "e.h5")
+    buffer.build_episode(seg, ds, rec, out, label={"outcome": "failure", "end_reason": "timeout"}, max_gap_s=0.02)
+    with h5py.File(out, "r") as f:
+        g = f["data/episode"]
+        assert g["rewards"][-1] == 0.0 and g["dones"][-1] == 0.0  # a timeout: reward 0, not terminal
+
+
+def test_a_step_is_logged_at_its_observation_time_not_after_inference(tmp_path):
+    s = _session(tmp_path)
+    s._on_start(types.SimpleNamespace(data=True), types.SimpleNamespace())
+    slow = s.actor.get_action
+
+    def actor_takes_40_ms(obs):
+        s.clock.t += 40_000_000
+        return slow(obs)
+
+    s.actor.get_action = actor_takes_40_ms
+    t0 = s.clock.t
+    s.predict(dict(OBS))
+    log = np.load(s._on_end(types.SimpleNamespace(data=True), types.SimpleNamespace()).message)
+    assert log["t_ns"].tolist() == [t0]  # paired with the sample of its observation, not one sample later
+
+
+def test_state_keys_of_files():
+    assert buffer.state_keys_of([]) is None
+
+
+def test_converted_demos_keep_the_recording_name_not_a_local_path(tmp_path):
+    from relay_d.acquisition.qt_app.ui.postprocess.yaml_driven_converter import YAMLDrivenConverter
+
+    write_recording(tmp_path / "rec.h5", [4])
+    conv = YAMLDrivenConverter(data_config=json.loads(json.dumps(DATA_CONFIG)))
+    assert conv.convert_multiple_files("robomimic", [str(tmp_path / "rec.h5")], str(tmp_path / "ds.h5"))
+    with h5py.File(tmp_path / "ds.h5", "r") as f:
+        assert f["data/demo_0"].attrs["source_file"] == "rec.h5"

@@ -1,4 +1,4 @@
-"""Reinforcement learning on top of an imitation policy (see the design in the robot bringup's RL_DESIGN.md).
+"""Reinforcement learning on top of an imitation policy (README: "Before RL" and "Residual RL").
 
 So far (step 3): analysis that needs no RL and no robot.
   report.py   what the recordings say: success rate per checkpoint, how attempts ended, suspicious demos,
