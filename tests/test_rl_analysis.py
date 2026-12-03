@@ -227,7 +227,7 @@ def test_cli_prepare_refusal_exits_1(tmp_path, capsys):
 
 
 def test_rl_package_needs_neither_ros_nor_torch():
-    code = ("import sys; import relay_d.rl.cli, relay_d.rl.report, relay_d.rl.prepare; "
+    code = ("import sys; import relay_d.rl.cli, relay_d.rl.report, relay_d.rl.prepare, relay_d.rl.config, relay_d.rl.episode; "
             "print([m for m in sys.modules if m.split('.')[0] in ('rclpy', 'torch', 'PyQt5')])")
     res = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
     assert res.returncode == 0 and res.stdout.strip() == "[]", res.stderr
