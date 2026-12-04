@@ -368,9 +368,9 @@ class DataRecorder(Node):
                             if cached is not None and cached[0] is msg_data:
                                 processed_data = cached[1]
                             else:
-                                processed_data = self._process_message_for_recording(
-                                    self._stream_builder.apply_joint_filter(container_id, msg_data), container_id
-                                )
+                                filtered = self._stream_builder.apply_joint_filter(container_id, msg_data)
+                                processed_data = (None if filtered is None  # no full joint message yet: held
+                                                  else self._process_message_for_recording(filtered, container_id))
                                 if processed_data is not None:
                                     self._decoded_cache[container_id] = (msg_data, processed_data)
                         tick[container_id] = (msg_data, processed_data)

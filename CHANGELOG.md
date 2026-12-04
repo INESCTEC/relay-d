@@ -140,6 +140,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - The conversion writes each JointState input's recorded joint order to `obs_config.yaml` (`joint_order`). Inference
     reads the live joints in that order, so a driver that publishes them in another order no longer permutes the policy's
     state. **Re-convert to get it**: older `obs_config.yaml` files keep the message order, with an info line at start.
+- **Recording:**
+  - A camera slower than `recording_frequency` no longer fills the recording buffer: its held frame is compressed
+    once and counted once (a 5 Hz camera recorded at 30 Hz filled it 6x too fast).
+  - A header stamp of 0 (a driver that does not fill it) is left out of the sync check at inference too, as when
+    recording; the observation was never produced.
+  - A stream row of another width (two publishers on one JointState topic without `joint_names`) is held instead of
+    making the whole demo unsaveable.
+  - A joint input whose first message misses a configured joint is held until a full one, instead of recording that
+    message's joints as the input's `joint_names` (the order the conversion writes for inference).
 - **The Run tab's STOP and Ctrl+C now send the safe stop:** STOP sent SIGINT, and rclpy's SIGINT handler shut ROS down
   before the node could publish its stop / hold (`publisher's context is invalid`), so the robot kept its last command.
   STOP now sends SIGTERM; the node handles SIGTERM and SIGINT alike (`signals_run_the_safe_stop`), and an

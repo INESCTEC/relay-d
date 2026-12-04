@@ -386,7 +386,9 @@ class ObsBuilder(Node):
         # Capture timestamp before any wrapping (e.g. _JointStateView) hides the original message's header.
         # Only a header stamp takes part in the sync check, as when recording: the node's clock next to
         # robot-clock stamps (sim time, bag replay) would hold every observation that mixes the two.
-        ts = stamp_to_sec(msg.header.stamp) if hasattr(msg, "header") else None
+        # A stamp of 0 is unset (a driver that does not fill it), not a time: left out of the sync check, as when
+        # recording (compared with real stamps it read as decades out of sync, and the obs was never produced).
+        ts = (stamp_to_sec(msg.header.stamp) or None) if hasattr(msg, "header") else None
 
         if input_name in self._passthrough_sources:
             if not self._validate_passthrough_msg(input_name, msg):

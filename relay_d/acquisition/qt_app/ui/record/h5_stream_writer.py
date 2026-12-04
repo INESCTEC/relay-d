@@ -95,6 +95,7 @@ class StreamingH5Writer:
         self._writes_since_flush = 0
         self._streamed_containers: Set[str] = set()
         self._counts: Dict[str, int] = {}
+        self._last_queued: Dict[str, tuple] = {}  # container -> (array, its compressed chunk future) last queued
         # Read once: every frame of the demo is compressed and stored with the same settings.
         self._options = user_settings.h5_compression()
         level = self._options.get("compression_opts") if self._options.get("compression") == "gzip" else None
@@ -139,14 +140,21 @@ class StreamingH5Writer:
             return False
         repeat = max(1, int(repeat))
         arr = _sample_array(sample)
-        nbytes = int(arr.nbytes)
+        last = self._last_queued.get(container_id)
+        if last is not None and last[0] is arr:
+            # The frame held from the last tick (a camera slower than recording_frequency): already in memory and
+            # compressed once. Counted again, a 5 Hz camera recorded at 30 Hz filled the buffer 6x too fast.
+            nbytes, packed = 0, last[1]
+        else:
+            nbytes = int(arr.nbytes)
+            # The chunk HDF5's deflate filter would write (zlib format), made now on the pool: zlib releases the GIL.
+            packed = (self._pool.submit(zlib.compress, np.ascontiguousarray(arr), self._gzip_level)
+                      if self._pool is not None else None)
+            self._last_queued[container_id] = (arr, packed)
         with self._bytes_lock:
             self._queued_bytes += nbytes
         self._streamed_containers.add(container_id)
         self._counts[container_id] = self._counts.get(container_id, 0) + repeat
-        # The chunk HDF5's deflate filter would write (zlib format), made now on the pool: zlib releases the GIL.
-        packed = (self._pool.submit(zlib.compress, np.ascontiguousarray(arr), self._gzip_level)
-                  if self._pool is not None else None)
         self._queue.put((container_id, sample, repeat, nbytes, packed))
         return True
 
