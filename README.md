@@ -159,18 +159,19 @@ This is a plain pip package (not a colcon/ament package) — no `colcon build` s
               └────────────────────── more demos, corrections, labelled attempts ◄──────────────────┘
 ```
 
-Every step has a GUI page (`RelayDApp`), a command and a Python API. They run the same code and write the same files:
+Every step has a GUI page (`RelayDApp`), a command and a Python API. They run the same code and write the same files.
+**Step-by-step tutorials, with a screenshot of every page and its terminal equivalent: [docs/tutorials](docs/tutorials/README.md).**
 
-| Step | GUI page | Command | Python |
-|---|---|---|---|
-| 5.1 Config | Import / Build from ROS | (a YAML file) | — |
-| 5.2 Record | Start Recording | — | `AppAPI.start_recording / stop_recording` |
-| 5.3 Review & label | Review | `relay-d-label` | `AppAPI.set_outcome`, `relay_d.acquisition.outcomes` |
-| 5.4 Convert | Data Post Process | `relay-d-convert` | `AppAPI.convert_recording_to_dataset` |
-| 5.5 Train | Train | `relay-d-train` | `relay_d.training.launcher` |
-| 5.6 Run | Run | `lfd-inference-node` | `InferenceSession` |
-| 5.7 Measure / analyse | — | `relay-d-rl report / prepare` | `relay_d.rl.report / prepare` |
-| 5.8 Residual RL | — | `relay-d-rl env / learn` | `relay_d.rl` (+ a robot session) |
+| Step | GUI page | Command | Python | Tutorial |
+|---|---|---|---|---|
+| 5.1 Config | Import / Build from ROS | (a YAML file) | — | [2](docs/tutorials/02_config.md) |
+| 5.2 Record | Start Recording | — | `AppAPI.start_recording / stop_recording` | [3](docs/tutorials/03_record.md) |
+| 5.3 Review & label | Review | `relay-d-label` | `AppAPI.set_outcome`, `relay_d.acquisition.outcomes` | [4](docs/tutorials/04_review_and_label.md) |
+| 5.4 Convert | Data Post Process | `relay-d-convert` | `AppAPI.convert_recording_to_dataset` | [5](docs/tutorials/05_convert.md) |
+| 5.5 Train | Train | `relay-d-train` | `relay_d.training.launcher` | [6](docs/tutorials/06_train.md) |
+| 5.6 Run | Run | `lfd-inference-node` | `InferenceSession` | [7](docs/tutorials/07_run.md) |
+| 5.7 Measure / analyse | RL page: Report (`report`) | `relay-d-rl report / prepare` | `relay_d.rl.report / prepare` | [8](docs/tutorials/08_measure.md) |
+| 5.8 Residual RL | RL page: learner start / stop, rl environment | `relay-d-rl env / learn` | `relay_d.rl` (+ a robot session) | [9](docs/tutorials/09_residual_rl.md) |
 
 Everything lands in the recordings folder (Settings), named by what it holds:
 
@@ -185,11 +186,14 @@ Everything lands in the recordings folder (Settings), named by what it holds:
 |---|---|
 | ![Configuration page](./img/screenshots/config.png) Configuration | ![Review page](./img/screenshots/review.png) Review |
 | ![Data Post Process page](./img/screenshots/postprocess.png) Data Post Process | ![Train page](./img/screenshots/train.png) Train |
-| ![Run page](./img/screenshots/run.png) Run | ![Settings page](./img/screenshots/settings.png) Settings |
+| ![Run page](./img/screenshots/run.png) Run | ![RL page](./img/screenshots/rl.png) RL |
+| ![Record page](./img/screenshots/record.png) Record | ![Settings page](./img/screenshots/settings.png) Settings |
 
-*Screenshots taken from a real `RelayDApp` session recording synthetic `/joint_states` and camera topics.*
+*Screenshots of the real `RelayDApp`, run offscreen on synthetic topics by `scripts/docs_screenshots.py` (run it again when the GUI changes).*
 
 ### 5.1 Write the acquisition config
+
+Step by step, with screenshots: [docs/tutorials/02_config.md](docs/tutorials/02_config.md).
 
 One YAML says what is recorded (topics, TF), which **observations** a policy sees (streams built from message
 fields) and which streams form the **action**.
@@ -211,6 +215,8 @@ Things to know:
 
 ### 5.2 Record
 
+Step by step, with screenshots: [docs/tutorials/03_record.md](docs/tutorials/03_record.md).
+
 `RelayDApp` → **Start Recording**: Start / Stop per demo, with live views of every input.
 - **Before recording:** a config whose topics or TF are not live is refused before anything is recorded.
 - **After each demo:** a check runs (rate, gaps, sample counts).
@@ -218,6 +224,8 @@ Things to know:
   runs the same code (a robot's own teleop script, for example).
 
 ### 5.3 Review and label (success / failure)
+
+Step by step, with screenshots: [docs/tutorials/04_review_and_label.md](docs/tutorials/04_review_and_label.md).
 
 - **Review page:**
   - plays back every recorded stream and camera;
@@ -244,6 +252,8 @@ A label set automatically (`classifier`, `physical_check`) never replaces one se
 an RL episode (`episode`), unless forced.
 
 ### 5.4 Convert to a training dataset
+
+Step by step, with screenshots: [docs/tutorials/05_convert.md](docs/tutorials/05_convert.md).
 
 ```bash
 relay-d-convert --config acquisition_config.yaml --format robomimic --input recordings/ --output out/dataset.h5
@@ -278,6 +288,8 @@ relay-d-convert --config acquisition_config.yaml --format robomimic --input reco
 
 ### 5.5 Train
 
+Step by step, with screenshots: [docs/tutorials/06_train.md](docs/tutorials/06_train.md).
+
 ```bash
 relay-d-train --folder <Post-process output folder> --epochs 200                       # robomimic (bc_rnn_gmm)
 relay-d-train --folder <folder> --format lerobot --policy act --steps 50000            # LeRobot ACT
@@ -304,6 +316,8 @@ to the dataset (`run.json`, `train.log`, the checkpoints) and keep going if Rela
   `--batch-size`.
 
 ### 5.6 Run the policy on the robot
+
+Step by step, with screenshots: [docs/tutorials/07_run.md](docs/tutorials/07_run.md).
 
 ```bash
 lfd-inference-node --checkpoint model.pth \
@@ -342,6 +356,8 @@ which returns the command as it was sent after the limits).
 
 ### 5.7 Measure and improve
 
+Step by step, with screenshots: [docs/tutorials/08_measure.md](docs/tutorials/08_measure.md).
+
 Record attempts while the policy runs (with the robot's own session, or `AppAPI`) and label them (5.3). Then:
 
 ```bash
@@ -363,6 +379,8 @@ relay-d-rl report demos/ --prepared ds.prepare.h5  # + where the policy disagree
   - retrain on the successes only (`--outcomes success`).
 
 ### 5.8 Residual RL
+
+Step by step, with screenshots: [docs/tutorials/09_residual_rl.md](docs/tutorials/09_residual_rl.md).
 
 A small **residual actor** adds a correction δ to the imitation policy's action, and SAC learns it from real
 episodes and from the demos.
