@@ -82,6 +82,12 @@ def test_idle_at_the_start_or_end_is_not_a_pause(tmp_path):
     assert report.build([path])["demos"][0]["issues"] == []
 
 
+def test_a_file_that_cannot_be_read_is_reported_not_dropped(tmp_path):
+    (tmp_path / "broken.h5").write_bytes(b"not hdf5")
+    rep = report.build([str(tmp_path)])
+    assert rep["unreadable"] == [str(tmp_path / "broken.h5")] and "Could not read" in report.format_text(rep)
+
+
 def test_report_text_and_json(recordings, capsys):
     folder, a, _ = recordings
     assert main(["report", str(folder)]) == 0

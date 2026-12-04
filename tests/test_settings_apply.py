@@ -48,3 +48,13 @@ def test_theme_icons_resolve_to_existing_files(theme):
     urls = re.findall(r"url\(([^)]+)\)", qss)
     assert "@ICONS@" not in qss and urls
     assert all(os.path.isfile(u) for u in urls), urls
+
+
+def test_every_menu_page_can_be_the_startup_page_and_the_setting_offers_exactly_those():
+    from relay_d.acquisition.qt_app.settings_apply import _PAGES
+
+    for page in _PAGES:
+        assert startup_page({"startup_page": page}) == page
+    assert {"start", "data", "review", "train", "rl", "import", "settings"} <= set(_PAGES)  # none lost
+    choices = next(s.choices for s in user_settings.SETTINGS if s.key == "startup_page")
+    assert set(choices) == set(_PAGES) | {"help"}

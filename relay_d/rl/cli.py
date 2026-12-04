@@ -32,10 +32,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--dataset", required=True, help="robomimic dataset written by relay-d-convert")
     p.add_argument("--checkpoint", required=True, help="robomimic .pth or LeRobot pretrained_model folder")
     p.add_argument("--output", help="default: <dataset>.prepare.h5")
-    p.add_argument("--device", default="cpu", choices=["cpu", "cuda"])
+    p.add_argument("--device", default=None, choices=["cpu", "cuda"], help="torch device (default: the infer_device setting, cuda)")
     learn = sub.add_parser("learn", help="start the residual learner for a task (task.yaml with a residual section)")
     learn.add_argument("--task", required=True)
-    learn.add_argument("--device", default="cpu", choices=["cpu", "cuda"])
+    learn.add_argument("--device", default=None, choices=["cpu", "cuda"], help="torch device (default: the infer_device setting, cuda)")
     learn.add_argument("--pretrain", type=int, default=1000, help="updates on the demos before actor version 1")
     learn.add_argument("--utd", type=int, default=4, help="updates per new episode step")
     learn.add_argument("--terminal", action="store_true", help="show it in a terminal window")
@@ -58,22 +58,41 @@ def learner_command(task, python: str, device: str = "cpu", pretrain: int = 1000
             "--pretrain", str(pretrain), "--utd", str(utd), "--offline", *r.offline]
 
 
-def _learn(args) -> int:
+def default_device() -> str:
+    """The RL device when none is given: the one inference uses (the infer_device setting), so the learner keeps
+    off the CPU the robot's loop needs. The learner falls back to the CPU itself where CUDA is missing."""
+    from relay_d.utils import user_settings
+
+    return user_settings.get("infer_device") or "cuda"
+
+
+def start_learner(task_path: str, device: Optional[str] = None, pretrain: int = 1000, utd: int = 4,
+                  terminal: bool = False):
+    """Start the residual learner for a task.yaml as a run in ``<residual.folder>/training_runs``. Returns
+    (task, run folder). Raises TaskConfigError if the task cannot be used or has no residual section."""
     from relay_d.rl.config import TaskConfigError, load_task
     from relay_d.training import envsetup, launcher
 
+    device = device or default_device()
+
+    task = load_task(task_path)
+    if task.residual is None:
+        raise TaskConfigError(f"{task_path} has no residual section: nothing to learn")
+    python = task.residual.python or envsetup.python_for("rl")
+    argv = learner_command(task, python, device, pretrain, utd)
+    run = launcher.start_job(task.residual.folder, "learner", lambda _: argv,
+                             meta={"task": task.task, "python": python}, terminal=terminal)
+    return task, run
+
+
+def _learn(args) -> int:
+    from relay_d.rl.config import TaskConfigError
+
     try:
-        task = load_task(args.task)
+        task, run = start_learner(args.task, args.device, args.pretrain, args.utd, args.terminal)
     except TaskConfigError as e:
         print(f"refused: {e}", file=sys.stderr)
         return EXIT_REFUSED
-    if task.residual is None:
-        print(f"refused: {args.task} has no residual section: nothing to learn", file=sys.stderr)
-        return EXIT_REFUSED
-    python = task.residual.python or envsetup.python_for("rl")
-    argv = learner_command(task, python, args.device, args.pretrain, args.utd)
-    run = launcher.start_job(task.residual.folder, "learner", lambda _: argv,
-                             meta={"task": task.task, "python": python}, terminal=args.terminal)
     print(f"Learner started: {run}\n  log: {run / 'train.log'}\n"
           f"  stop: relay-d-train --folder {task.residual.folder} --stop {run.name}")
     return EXIT_OK
@@ -110,7 +129,8 @@ def _prepare(args) -> int:
     from . import prepare
 
     try:
-        out = prepare.prepare(args.dataset, args.checkpoint, args.output, args.device, progress=print)
+        out = prepare.prepare(args.dataset, args.checkpoint, args.output, args.device or default_device(),
+                              progress=print)
     except prepare.PrepareError as e:
         print(f"refused: {e}", file=sys.stderr)
         return EXIT_REFUSED

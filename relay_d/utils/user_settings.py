@@ -47,7 +47,7 @@ SETTINGS: Tuple[Setting, ...] = (
        "Console log level. The RELAYD_LOG_LEVEL environment variable, if set, wins.",
        ("DEBUG", "INFO", "WARNING", "ERROR")),
     _s("startup_page", "General", "Page shown at start", "choice", "help", "Page opened when the app starts.",
-       ("help", "start", "data", "review", "train", "import", "settings"), applies=RESTART),
+       ("help", "start", "data", "review", "train", "rl", "import", "settings"), applies=RESTART),
     _s("confirm_destructive", "General", "Ask before deleting / stopping", "bool", True,
        "Confirm before deleting a demo or stopping a training run."),
     _s("hdf5_save_folder", "General", "Recordings folder", "folder", "",

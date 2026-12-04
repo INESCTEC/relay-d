@@ -259,6 +259,26 @@ def test_learn_starts_the_learner_as_a_run(tmp_path, monkeypatch, capsys):
     json.dumps(started["meta"])  # run.json must be able to hold it
 
 
+def test_learn_refuses_a_task_without_residual_or_broken_and_starts_nothing(tmp_path, monkeypatch, capsys):
+    from relay_d.rl import cli
+    from relay_d.training import launcher
+
+    monkeypatch.setattr(launcher, "start_job", lambda *a, **k: pytest.fail("nothing must start"))
+    for name in ("acq.yaml", "model.pth", "obs.yaml"):
+        (tmp_path / name).write_text("x")
+    task = tmp_path / "task.yaml"
+    task.write_text(yaml.safe_dump({
+        "task": "ram", "instruction": "x", "acquisition_config": "acq.yaml",
+        "base_policy": {"checkpoint": "model.pth", "obs_config": "obs.yaml"},
+        "episode": {"max_seconds": 10, "start_joints": [0.0] * 6}}))
+    assert cli.main(["learn", "--task", str(task)]) == 1
+    err = capsys.readouterr().err
+    assert "refused" in err and "residual" in err
+    task.write_text("task: ram\ntypo_key: 1\n")
+    assert cli.main(["learn", "--task", str(task)]) == 1
+    assert "refused" in capsys.readouterr().err
+
+
 # --- review findings
 
 

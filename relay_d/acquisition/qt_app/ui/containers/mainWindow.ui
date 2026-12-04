@@ -237,7 +237,7 @@
                </property>
                <property name="icon">
                 <iconset>
-                 <normaloff>../../resources/icons/camera.png</normaloff>../../resources/icons/camera.png</iconset>
+                 <normaloff>../../resources/icons/page_record.png</normaloff>../../resources/icons/page_record.png</iconset>
                </property>
                <property name="iconSize">
                 <size>
@@ -285,7 +285,7 @@
                </property>
                <property name="icon">
                 <iconset>
-                 <normaloff>../../resources/icons/data.png</normaloff>../../resources/icons/data.png</iconset>
+                 <normaloff>../../resources/icons/page_data.png</normaloff>../../resources/icons/page_data.png</iconset>
                </property>
                <property name="iconSize">
                 <size>
@@ -324,7 +324,7 @@
                </property>
                <property name="icon">
                 <iconset>
-                 <normaloff>../../resources/icons/video.png</normaloff>../../resources/icons/video.png</iconset>
+                 <normaloff>../../resources/icons/page_review.png</normaloff>../../resources/icons/page_review.png</iconset>
                </property>
                <property name="iconSize">
                 <size>
@@ -363,7 +363,7 @@
                </property>
                <property name="icon">
                 <iconset>
-                 <normaloff>../../resources/icons/play.png</normaloff>../../resources/icons/play.png</iconset>
+                 <normaloff>../../resources/icons/page_train.png</normaloff>../../resources/icons/page_train.png</iconset>
                </property>
                <property name="iconSize">
                 <size>
@@ -402,7 +402,46 @@
                </property>
                <property name="icon">
                 <iconset>
-                 <normaloff>../../resources/icons/play.png</normaloff>../../resources/icons/play.png</iconset>
+                 <normaloff>../../resources/icons/page_run.png</normaloff>../../resources/icons/page_run.png</iconset>
+               </property>
+               <property name="iconSize">
+                <size>
+                 <width>24</width>
+                 <height>24</height>
+                </size>
+               </property>
+              </widget>
+             </item>
+             <item>
+              <widget class="QPushButton" name="btn_rl">
+               <property name="minimumSize">
+                <size>
+                 <width>0</width>
+                 <height>50</height>
+                </size>
+               </property>
+               <property name="maximumSize">
+                <size>
+                 <width>16777215</width>
+                 <height>50</height>
+                </size>
+               </property>
+               <property name="font">
+                <font>
+                 <pointsize>14</pointsize>
+                 <weight>75</weight>
+                 <bold>true</bold>
+                </font>
+               </property>
+               <property name="toolTip">
+                <string>Residual RL: report, learner, environment</string>
+               </property>
+               <property name="text">
+                <string>   RL</string>
+               </property>
+               <property name="icon">
+                <iconset>
+                 <normaloff>../../resources/icons/page_rl.png</normaloff>../../resources/icons/page_rl.png</iconset>
                </property>
                <property name="iconSize">
                 <size>
@@ -438,7 +477,7 @@
             </property>
             <property name="icon">
              <iconset>
-              <normaloff>../../resources/icons/import.png</normaloff>../../resources/icons/import.png</iconset>
+              <normaloff>../../resources/icons/page_config.png</normaloff>../../resources/icons/page_config.png</iconset>
             </property>
             <property name="iconSize">
              <size>
@@ -503,7 +542,7 @@
             </property>
             <property name="icon">
              <iconset>
-              <normaloff>../../resources/icons/play.png</normaloff>../../resources/icons/play.png</iconset>
+              <normaloff>../../resources/icons/record_start.png</normaloff>../../resources/icons/record_start.png</iconset>
             </property>
             <property name="iconSize">
              <size>
@@ -536,7 +575,7 @@
             </property>
             <property name="icon">
              <iconset>
-              <normaloff>../../resources/icons/stop-button.png</normaloff>../../resources/icons/stop-button.png</iconset>
+              <normaloff>../../resources/icons/record_stop.png</normaloff>../../resources/icons/record_stop.png</iconset>
             </property>
             <property name="iconSize">
              <size>
@@ -616,7 +655,7 @@
                </property>
                <property name="icon">
                 <iconset>
-                 <normaloff>../../resources/icons/setting.png</normaloff>../../resources/icons/setting.png</iconset>
+                 <normaloff>../../resources/icons/page_settings.png</normaloff>../../resources/icons/page_settings.png</iconset>
                </property>
                <property name="iconSize">
                 <size>
@@ -655,7 +694,7 @@
                </property>
                <property name="icon">
                 <iconset>
-                 <normaloff>../../resources/icons/question.png</normaloff>../../resources/icons/question.png</iconset>
+                 <normaloff>../../resources/icons/page_help.png</normaloff>../../resources/icons/page_help.png</iconset>
                </property>
                <property name="iconSize">
                 <size>
@@ -721,6 +760,7 @@
          <widget class="QWidget" name="page_review"/>
          <widget class="QWidget" name="page_train"/>
          <widget class="QWidget" name="page_run"/>
+         <widget class="QWidget" name="page_rl"/>
          <widget class="QWidget" name="page_data">
           <layout class="QVBoxLayout" name="verticalLayout_9">
            <property name="spacing">

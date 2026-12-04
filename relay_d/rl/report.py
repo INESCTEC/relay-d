@@ -58,8 +58,9 @@ def _demo_row(path: str, name: str, group: h5py.Group, label: oc.Outcome, pause_
 
 
 def build(paths: Iterable[str], pause_s: float = 1.0, still: float = 0.002, long_factor: float = 2.0) -> Dict:
-    rows, unreadable = [], []
-    for path, name, label in oc.list_outcomes(paths)[0]:
+    rows = []
+    found, unreadable = oc.list_outcomes(paths)  # files h5py cannot open are reported, not silently left out
+    for path, name, label in found:
         try:
             with h5py.File(path, "r") as f:
                 rows.append(_demo_row(path, name, f["data"][name], label, pause_s, still))
