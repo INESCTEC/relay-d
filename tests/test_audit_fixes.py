@@ -10,6 +10,7 @@ import threading
 import time
 import types
 from collections import deque
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import h5py
@@ -483,6 +484,19 @@ def test_the_learner_skips_an_episode_of_another_width_also_after_a_restart(tmp_
 # ------------------------------------------------------------------ training runs
 
 
+def _group_running(pgid: int) -> bool:
+    """A member of group ``pgid`` that is not a zombie: in a container whose PID 1 does not reap (GitHub's
+    `container:` jobs), a killed orphan stays a zombie and `os.killpg(pgid, 0)` still succeeds."""
+    for stat in Path("/proc").glob("[0-9]*/stat"):
+        try:
+            state, _ppid, pgrp = stat.read_text().rsplit(")", 1)[1].split()[:3]
+        except (OSError, ValueError):
+            continue
+        if int(pgrp) == pgid and state not in ("Z", "X"):
+            return True
+    return False
+
+
 def test_stop_ends_the_training_when_its_script_is_already_gone(tmp_path):
     from relay_d.training import runs
 
@@ -496,9 +510,10 @@ def test_stop_ends_the_training_when_its_script_is_already_gone(tmp_path):
     p.wait()
     try:
         assert runs.stop(run, grace=3) is True
-        time.sleep(0.2)
-        with pytest.raises(ProcessLookupError):
-            os.killpg(p.pid, 0)  # was still running
+        deadline = time.monotonic() + 2
+        while _group_running(p.pid) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert not _group_running(p.pid)  # was still running
     finally:
         try:
             os.killpg(p.pid, signal.SIGKILL)
