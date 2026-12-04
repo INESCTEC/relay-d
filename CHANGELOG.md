@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] — 2026-12-04
+
 ### Upgrade notes (read first)
 - **robomimic policies no longer normalize observations (`train.hdf5_normalize_obs: false`, robomimic's own default).** With it on,
   robomimic normalizes per element: each camera pixel was divided by its own standard deviation (floor 0.001), so a pixel that barely
@@ -41,6 +43,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Start refuses to record** while an input cannot be subscribed (it was left out of the demo silently).
 
 ### Added
+- **Outcome labels (success / failure) on recorded demos**, stored inside each `.h5` (attributes of
+  `data/<demo>/metadata`):
+  - **Where to set them:** Review page buttons and filter, an optional question after Stop (setting *Ask success /
+    failure after each demo*, off by default), the new `relay-d-label` CLI (set / list / export JSON or CSV), and
+    `AppAPI.set_outcome`.
+  - **How conversions use them:** `--outcomes` / *Convert: ...* converts only the chosen outcomes (e.g. successes, for
+    filtered BC). `--unlabelled-as` says what an unlabelled demo counts as. robomimic rewards / dones of the last step
+    follow the label (a stop before the end is not terminal), and converted demos keep `source_file`, `source_demo`,
+    `outcome` and `end_reason`. LeRobot datasets with labels get `next.reward` / `next.done` columns; a local test
+    checks that the LeRobot library loads them and that ACT trains on such a dataset.
+  - **Unlabelled recordings convert exactly as before**, pinned by a test fingerprint of the robomimic and LeRobot
+    output.
+- **`relay-d-rl` (`relay_d.rl`), analysis before RL:**
+  - `report`: success rate per checkpoint from the outcome labels, how attempts ended, peak force, suspicious demos
+    (pauses, very long demos).
+  - `prepare`: the trained policy replayed over a converted dataset (`a_base`, `delta`), and with `report
+    --prepared`, where it disagrees with the recordings (per tenth of an episode, per demo, normalised per action
+    column).
+  - Needs neither ROS nor torch in the calling environment.
+- **Residual RL (step 6):**
+  - SAC actor / critics: correction bounded by `max_delta`, mean 0 at the start.
+  - The actor runs in the policy worker (`relay_d.rl.actor_worker:ResidualActor`).
+  - `relay_d.rl.residual_node`: `a_base + delta`, a step log, `/rl/start_episode` and `/rl/end_episode`.
+  - Episode files and SAC transitions (`relay_d.rl.buffer`; delta from the measured action).
+  - `relay_d.rl.learner` / `relay-d-rl learn` (pre-train on demos, then online; resumable).
+  - The `task.yaml` `residual:` section. `prepare` files now include the actor's `state`.
+- **Ground work for the RL actor (step 5):**
+  - `ActionDispatcher.dispatch` / `InferenceSession.dispatch` return the action as sent (after `limits` /
+    `max_step`), or None when nothing was sent. For diagnostics; what is sent is unchanged.
+  - The policy worker runs any runner class (`backend="module:Class"`, with `options`), in the Python of the
+    environment you choose (`env=`).
+  - An `rl` environment (torch, numpy, h5py, PyYAML; `relay-d-rl env`) and the `python_rl` setting.
+  - `launcher.start_job` runs any long job (the learner) as a listed, stoppable training run.
+- **`relay_d.rl` episode loop:** `config.py` (task.yaml: base policy, start pose, time limit, safety; checked
+  before the arm moves) and `episode.py` (phases, timeout, takeover intervals, the label of each end). Outcome
+  source `episode` for ends the loop saw (timeout, safety stop), protected from automatic labels like a person's.
 - **Image augmentation for training:** `relay-d-train --augment`, or **Augment images while training** on the Train tab. robomimic
   gets a random crop of 90% of each camera image (`CropRandomizer`; the model centre-crops by itself at inference) and colour jitter with LeRobot's ranges (`ColorRandomizer`:
   brightness 0.2, contrast 0.2, saturation 0.5, hue 0.05; none at inference). LeRobot turns on
@@ -93,6 +131,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The app logo is a small PNG (11 KB instead of 3.9 MB), so `resources_rc.py` shrinks by about 250k lines; duplicate icon entries are removed from `resources.qrc`.
 
 ### Fixed
+- **Inference safety:**
+  - A refused action chunk (no fresh measured position for `max_step`, a non-finite chunk) no longer lets the other
+    outputs (the gripper) play the rest of that chunk on their own.
+  - A stop cut off by Ctrl+C / SIGTERM is finished by the next `send_stop` (run()'s finally, close()): every entry gets
+    its stop.
+  - An RPC to the policy worker cut off before its reply closes the worker, so the next call fails and no longer reads
+    the previous reply, which made every action one step late.
+  - An action whose predict took longer than the stale limit (`infer_max_obs_age_s`) is not sent: the stop is sent.
+  - The conversion writes each JointState input's recorded joint order to `obs_config.yaml` (`joint_order`). Inference
+    reads the live joints in that order, so a driver that publishes them in another order no longer permutes the policy's
+    state. **Re-convert to get it**: older `obs_config.yaml` files keep the message order, with an info line at start.
+- **Review shows depth frames:** 16UC1 / 32FC1 (and 16-bit colour) frames are scaled to 8-bit for display; their raw bytes
+  showed as coloured noise.
+- **Recording:**
+  - A camera slower than `recording_frequency` no longer fills the recording buffer: its held frame is compressed
+    once and counted once (a 5 Hz camera recorded at 30 Hz filled it 6x too fast).
+  - A header stamp of 0 (a driver that does not fill it) is left out of the sync check at inference too, as when
+    recording; the observation was never produced.
+  - A stream row of another width (two publishers on one JointState topic without `joint_names`) is held instead of
+    making the whole demo unsaveable.
+  - A joint input whose first message misses a configured joint is held until a full one, instead of recording that
+    message's joints as the input's `joint_names` (the order the conversion writes for inference).
 - **The Run tab's STOP and Ctrl+C now send the safe stop:** STOP sent SIGINT, and rclpy's SIGINT handler shut ROS down
   before the node could publish its stop / hold (`publisher's context is invalid`), so the robot kept its last command.
   STOP now sends SIGTERM; the node handles SIGTERM and SIGINT alike (`signals_run_the_safe_stop`), and an

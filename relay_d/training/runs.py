@@ -39,6 +39,25 @@ def _read_int(path: Path):
         return None
 
 
+def _orphaned_group(pid: int) -> bool:
+    """The script ``pid`` is gone: True if its process group still has members (the training it started). Not when
+    the pid now belongs to another process (reused); a pid still used as a group id is never reused."""
+    try:
+        if Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] != "Z":  # alive, not the script
+            return False
+    except (OSError, IndexError):
+        pass  # free: the group (if any) is the script's
+    return _group_alive(pid)
+
+
+def _group_alive(pgid: int) -> bool:
+    try:
+        os.killpg(pgid, 0)
+        return True
+    except (ProcessLookupError, PermissionError):
+        return False
+
+
 def _alive(run_dir: Path, pid: int) -> bool:
     return script_alive(pid, Path(run_dir) / "run.sh")
 
@@ -88,6 +107,18 @@ def stop(run_dir, grace: float = 10.0) -> bool:
     if pid is None:
         return False
     if not _alive(run_dir, pid):
+        # The script is gone, but what it started (the training) may still run in its group: run.sh starts its own
+        # session, so the group id is the script's pid. Never our own group.
+        if pid != os.getpgrp() and _orphaned_group(pid):
+            try:
+                os.killpg(pid, signal.SIGTERM)
+                deadline = time.monotonic() + grace
+                while _group_alive(pid) and time.monotonic() < deadline:
+                    time.sleep(0.1)
+                if _group_alive(pid):
+                    os.killpg(pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
         return True
     try:
         pgid = os.getpgid(pid)

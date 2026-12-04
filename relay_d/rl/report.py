@@ -1,0 +1,144 @@
+"""What the recordings say, before any RL: success rate per checkpoint, how attempts ended, suspicious demos.
+
+Attempts recorded while a policy ran carry their checkpoint in the outcome label's extras (deploy_policy.py --record
+writes it); demos without one (teleoperated demos, corrections) are counted apart. Suspicious demos:
+  pause   the recorded streams stay still for over ``pause_s`` in the middle of a demo (idle at the very start or
+          end is normal and not reported)
+  long    over ``long_factor`` x the median duration of the successes
+"""
+
+import os
+from statistics import median
+from typing import Dict, Iterable, List, Optional
+
+import h5py
+import numpy as np
+
+from relay_d.acquisition import outcomes as oc
+
+STOPPED = ("timeout", "operator_stop", "safety_stop")
+
+
+def _still_runs(streams: h5py.Group, freq: float, pause_s: float, still: float):
+    """(start, length) of interior runs where every stream changes less than ``still`` of its range per step."""
+    cols = [np.asarray(ds[()], np.float64).reshape(len(ds), -1) for ds in streams.values()
+            if isinstance(ds, h5py.Dataset) and ds.dtype.kind == "f" and len(ds) > 1]
+    if not cols:
+        return []
+    x = np.concatenate(cols, axis=1)
+    span = np.ptp(x, axis=0)
+    span[span == 0] = np.inf  # a constant column never counts as moving
+    moving = (np.abs(np.diff(x, axis=0)) / span > still).any(axis=1)
+    runs, start = [], None
+    for i, m in enumerate(np.append(moving, True)):
+        if not m and start is None:
+            start = i
+        elif m and start is not None:
+            if start > 0 and i < len(moving) and (i - start) / freq >= pause_s:
+                runs.append((start, i - start))
+            start = None
+    return runs
+
+
+def _demo_row(path: str, name: str, group: h5py.Group, label: oc.Outcome, pause_s: float, still: float) -> Dict:
+    meta = group.get("metadata")
+    attrs = meta.attrs if isinstance(meta, h5py.Group) else {}
+    freq = float(attrs.get("recording_frequency", 0) or 0)
+    n = int(attrs.get("total_samples", 0) or 0) or (len(group["timestamps"]) if "timestamps" in group else 0)
+    duration = label.extras.get("duration_s") or (float(attrs["duration"]) if "duration" in attrs else
+                                                   (n / freq if freq else None))
+    issues = []
+    if freq and isinstance(group.get("streams"), h5py.Group):
+        issues = [f"pause {length / freq:.1f} s at {100 * start / max(n, 1):.0f}%"
+                  for start, length in _still_runs(group["streams"], freq, pause_s, still)]
+    return {"file": path, "demo": name, "outcome": label.outcome or "unlabelled", "end_reason": label.end_reason,
+            "checkpoint": label.extras.get("checkpoint"), "duration_s": round(duration, 2) if duration else None,
+            "samples": n, "peak_tcp_force_n": label.extras.get("peak_tcp_force_n"),
+            "safety_events": len(label.extras.get("safety_events") or []), "issues": issues}
+
+
+def build(paths: Iterable[str], pause_s: float = 1.0, still: float = 0.002, long_factor: float = 2.0) -> Dict:
+    rows = []
+    found, unreadable = oc.list_outcomes(paths)  # files h5py cannot open are reported, not silently left out
+    for path, name, label in found:
+        try:
+            with h5py.File(path, "r") as f:
+                rows.append(_demo_row(path, name, f["data"][name], label, pause_s, still))
+        except OSError:
+            unreadable.append(path)
+    ok_durations = [r["duration_s"] for r in rows if r["outcome"] == oc.SUCCESS and r["duration_s"]]
+    if ok_durations:
+        limit = long_factor * median(ok_durations)
+        for r in rows:
+            if r["duration_s"] and r["duration_s"] > limit:
+                r["issues"].append(f"long: {r['duration_s']:.1f} s ({r['duration_s'] / median(ok_durations):.1f}x "
+                                   f"the median success)")
+    return {"demos": rows, "by_checkpoint": _by_checkpoint(rows), "unreadable": unreadable,
+            "without_checkpoint": _counts([r for r in rows if not r["checkpoint"]])}
+
+
+def _counts(rows: List[Dict]) -> Dict:
+    c = {"total": len(rows), oc.SUCCESS: 0, "failed": 0, "stopped": 0, "unlabelled": 0}
+    for r in rows:
+        if r["outcome"] == oc.SUCCESS:
+            c[oc.SUCCESS] += 1
+        elif r["outcome"] == oc.FAILURE:
+            c["stopped" if r["end_reason"] in STOPPED else "failed"] += 1
+        else:
+            c["unlabelled"] += 1
+    return c
+
+
+def _by_checkpoint(rows: List[Dict]) -> Dict[str, Dict]:
+    out = {}
+    for ckpt in sorted({r["checkpoint"] for r in rows if r["checkpoint"]}):
+        mine = [r for r in rows if r["checkpoint"] == ckpt]
+        c = _counts(mine)
+        labelled = c["total"] - c["unlabelled"]
+        ok = [r["duration_s"] for r in mine if r["outcome"] == oc.SUCCESS and r["duration_s"]]
+        forces = [r["peak_tcp_force_n"] for r in mine if r["peak_tcp_force_n"] is not None]
+        out[ckpt] = {**c, "success_rate": round(c[oc.SUCCESS] / labelled, 3) if labelled else None,
+                     "mean_success_duration_s": round(sum(ok) / len(ok), 2) if ok else None,
+                     "max_peak_tcp_force_n": max(forces) if forces else None,
+                     "safety_stops": sum(r["safety_events"] for r in mine)}
+    return out
+
+
+def _pct(x: Optional[float]) -> str:
+    return "-" if x is None else f"{100 * x:.0f}%"
+
+
+def format_text(rep: Dict, disagreement: Optional[Dict] = None) -> str:
+    lines = []
+    if rep["by_checkpoint"]:
+        lines.append("Attempts per checkpoint (success rate = successes / labelled attempts)")
+        for ckpt, c in rep["by_checkpoint"].items():
+            lines.append(f"  {_short(ckpt)}: {c['total']} attempts, {c['success']} success, {c['failed']} failed, "
+                         f"{c['stopped']} stopped, {c['unlabelled']} unlabelled -> {_pct(c['success_rate'])}"
+                         + (f"; successes take {c['mean_success_duration_s']} s" if c["mean_success_duration_s"] else "")
+                         + (f"; peak force {c['max_peak_tcp_force_n']} N" if c["max_peak_tcp_force_n"] is not None else "")
+                         + (f"; {c['safety_stops']} safety stops" if c["safety_stops"] else ""))
+    w = rep["without_checkpoint"]
+    if w["total"]:
+        lines.append(f"Demos without a checkpoint (teleoperated, corrections): {w['total']} "
+                     f"({w['success']} success, {w['failed'] + w['stopped']} failure, {w['unlabelled']} unlabelled)")
+    flagged = [r for r in rep["demos"] if r["issues"]]
+    lines.append(f"Suspicious demos: {len(flagged)} of {len(rep['demos'])}")
+    lines += [f"  {os.path.basename(r['file'])}::{r['demo']} [{r['outcome']}]: {'; '.join(r['issues'])}" for r in flagged]
+    if rep["unreadable"]:
+        lines.append(f"Could not read: {', '.join(rep['unreadable'])}")
+    if disagreement:
+        lines.append(f"Policy vs recordings ({_short(disagreement['checkpoint'])}): |action - policy|")
+        lines.append("  per tenth of an episode (% of each action's range): "
+                     + " ".join(f"{100 * x:.1f}" for x in disagreement["per_tenth"]))
+        lines.append("  per action column (its own units):                 "
+                     + " ".join(f"{x:.3f}" for x in disagreement["per_column"]))
+        for d in disagreement["demos"][:5]:
+            lines.append(f"  {d['source'] or d['demo']} [{d['outcome']}]: mean {100 * d['mean']:.1f}%, "
+                         f"max {100 * d['max']:.1f}%")
+    return "\n".join(lines)
+
+
+def _short(path: str) -> str:
+    parts = os.path.normpath(path).split(os.sep)
+    return os.sep.join(parts[-3:]) if len(parts) > 3 else path

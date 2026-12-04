@@ -106,7 +106,16 @@ def _load_runner(req: dict):
             fallback_state_keys=req.get("fallback_state_keys"),
             task=req.get("task"),
         )
-    raise ValueError(f"Unknown policy backend: {backend!r}")
+    if ":" in backend:  # any other model with the runner interface, e.g. the RL residual actor
+        import importlib
+
+        module, _, cls = backend.partition(":")
+        try:
+            factory = getattr(importlib.import_module(module), cls)
+        except (ImportError, AttributeError) as e:
+            raise ValueError(f"policy backend {backend!r} cannot be loaded: {e}") from e
+        return factory(checkpoint, device=device, **(req.get("options") or {}))
+    raise ValueError(f"Unknown policy backend: {backend!r} (robomimic, lerobot, or 'module:Class')")
 
 
 def send_fds(sock: socket.socket, fds: List[int]) -> None:
@@ -198,7 +207,10 @@ def serve(socket_path: str, parent_pid: Optional[int] = None) -> int:
             cmd = req.get("cmd")
 
             if cmd == "shutdown":
-                send_frame(sock, {"ok": True})
+                try:
+                    send_frame(sock, {"ok": True})
+                except OSError:  # the parent stopped waiting (it is being killed): we are leaving anyway
+                    pass
                 break
 
             try:

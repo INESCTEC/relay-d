@@ -47,7 +47,7 @@ SETTINGS: Tuple[Setting, ...] = (
        "Console log level. The RELAYD_LOG_LEVEL environment variable, if set, wins.",
        ("DEBUG", "INFO", "WARNING", "ERROR")),
     _s("startup_page", "General", "Page shown at start", "choice", "help", "Page opened when the app starts.",
-       ("help", "start", "data", "review", "train", "import", "settings"), applies=RESTART),
+       ("help", "start", "data", "review", "train", "rl", "import", "settings"), applies=RESTART),
     _s("confirm_destructive", "General", "Ask before deleting / stopping", "bool", True,
        "Confirm before deleting a demo or stopping a training run."),
     _s("hdf5_save_folder", "General", "Recordings folder", "folder", "",
@@ -64,6 +64,9 @@ SETTINGS: Tuple[Setting, ...] = (
     _s("rec_default_max_buffer_mb", "Recording", "Default memory buffer (MB)", "int", 4096,
        "Camera and point-cloud frames stream to disk in the background; this limits the in-flight memory queue if disk writes fall behind. Used when the config has no max_buffer_mb.",
        minimum=64, maximum=1_000_000),
+    _s("record_ask_outcome", "Recording", "Ask success / failure after each demo", "bool", False,
+       "After Stop, ask whether the demo succeeded. The answer is stored inside the recording (its outcome label: "
+       "conversions can keep only the successes)."),
     _s("rec_warmup_s", "Recording", "Warm-up wait before recording (s)", "float", 2.0,
        "Time to wait for every input to deliver a first sample after Start.", minimum=0.0, maximum=60.0),
     _s("session_folder_format", "Recording", "Session folder name format", "text", "%Y-%m-%d_%H-%M-%S",
@@ -118,6 +121,9 @@ SETTINGS: Tuple[Setting, ...] = (
        "Interpreter that trains and runs robomimic policies (empty: the environment built by the Train tab, else the one running Relay-D)."),
     _s("python_lerobot", "Training", "Python for LeRobot", "file", "",
        "Interpreter that trains and runs LeRobot policies (empty: the environment built by the Train tab, else the one running Relay-D)."),
+    _s("python_rl", "Training", "Python for RL (actor / learner)", "file", "",
+       "Interpreter that runs the RL residual actor and learner (empty: the environment built by relay-d-rl env, "
+       "else the one running Relay-D)."),
     _s("train_use_terminal", "Training", "Open a terminal window for each run", "bool", True,
        "Off: runs in the background and logs to train.log."),
     _s("train_default_device", "Training", "Default training device", "choice", "cuda", "", ("cuda", "cpu")),

@@ -3,7 +3,7 @@
 import os
 from typing import Mapping
 
-_PAGES = ("start", "data", "review", "train", "import", "settings")
+_PAGES = ("start", "data", "review", "train", "rl", "import", "settings")
 
 
 def startup_page(settings: Mapping) -> str:

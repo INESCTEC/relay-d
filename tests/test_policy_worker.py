@@ -185,3 +185,46 @@ def test_inference_node_defaults_to_isolated_worker_without_reexec(monkeypatch):
     assert isolate_flags == [True, False]
     assert len(reexec_calls) == 1
 
+
+
+# --- any runner class ("module:Class"): the RL residual actor runs isolated like a policy
+
+
+def test_a_module_class_backend_runs_in_the_worker_with_its_options(tmp_path, monkeypatch):
+    (tmp_path / "echo_runner_mod.py").write_text(
+        "import numpy as np\n"
+        "class Echo:\n"
+        "    def __init__(self, checkpoint, device='cpu', scale=1.0):\n"
+        "        self.obs_keys, self.action_dim, self.fps, self.chunk_steps = ['x'], 2, 30.0, 0\n"
+        "        self.scale, self.checkpoint = scale, checkpoint\n"
+        "    def reset(self):\n"
+        "        pass\n"
+        "    def get_action(self, obs):\n"
+        "        return (np.asarray(obs['x'], np.float32) * self.scale).astype(np.float32)\n"
+    )
+    monkeypatch.setenv("PYTHONPATH", str(tmp_path))
+    runner = SubprocessPolicyRunner(backend="echo_runner_mod:Echo", checkpoint="/actor/v3", options={"scale": 3.0},
+                                    python_executable=sys.executable)
+    try:
+        assert (runner.obs_keys, runner.action_dim, runner.fps) == (["x"], 2, 30.0)
+        np.testing.assert_allclose(runner.get_action({"x": np.array([1.0, -2.0], np.float32)}), [3.0, -6.0])
+    finally:
+        runner.close()
+
+
+def test_a_backend_that_cannot_be_loaded_fails_at_init(tmp_path, monkeypatch):
+    monkeypatch.setenv("PYTHONPATH", str(tmp_path))
+    with pytest.raises(Exception, match="cannot be loaded"):
+        SubprocessPolicyRunner(backend="no_such_mod:Thing", checkpoint="x", python_executable=sys.executable)
+
+
+def test_the_worker_python_comes_from_the_env_asked_for(monkeypatch, tmp_path):
+    from relay_d.dispatch import remote_runner
+    from relay_d.training import envsetup
+
+    rl_python = tmp_path / "python"
+    rl_python.write_text("")
+    monkeypatch.setattr(envsetup, "python_for", lambda fmt: str(rl_python) if fmt == "rl" else "/nope")
+    assert remote_runner._worker_python("rl") == str(rl_python)
+    assert remote_runner._worker_python("lerobot") == sys.executable  # not there: this interpreter
+    assert remote_runner._worker_python("rl", "/explicit/python") == "/explicit/python"

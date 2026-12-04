@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "relay-d"
-version = "0.1.0"
+version = "0.2.0"
 description = "Combined LfD data acquisition (RelayDApp) and policy inference/action-dispatch package"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -34,10 +34,10 @@ dependencies = [
 # ros-jazzy-std-msgs ros-jazzy-sensor-msgs`.
 
 [project.urls]
-Homepage = "https://github.com/pascd/Relay-D"
-Repository = "https://github.com/pascd/Relay-D"
-Issues = "https://github.com/pascd/Relay-D/issues"
-Changelog = "https://github.com/pascd/Relay-D/blob/main/CHANGELOG.md"
+Homepage = "https://github.com/INESCTEC/relay-d"
+Repository = "https://github.com/INESCTEC/relay-d"
+Issues = "https://github.com/INESCTEC/relay-d/issues"
+Changelog = "https://github.com/INESCTEC/relay-d/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
 # PyPI's published `robomimic` only goes up to 0.3.0 and is NOT compatible
@@ -59,6 +59,8 @@ lfd-inference-node = "relay_d.dispatch.inference_node:main"
 RelayDApp = "relay_d.acquisition.qt_app.app:main"
 relay-d-convert = "relay_d.acquisition.convert_cli:main"
 relay-d-train = "relay_d.training.train_cli:main"
+relay-d-label = "relay_d.acquisition.label_cli:main"
+relay-d-rl = "relay_d.rl.cli:main"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

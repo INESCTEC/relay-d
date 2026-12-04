@@ -92,8 +92,9 @@ def test_streaming_writer_handles_mid_demo_image_shape_change(tmp_path):
         assert ok is True and err is None
 
     with h5py.File(path, "r") as f:
-        assert f["data/d/cam/images"].shape == (1, 4, 4, 3)
-        assert f["data/d/cam/image_1"].shape == (6, 6, 3)
+        assert f["data/d/cam/images"].shape == (2, 4, 4, 3)  # one row per sample: the odd frame holds the last one
+        assert np.all(f["data/d/cam/images"][1] == 1)
+        assert f["data/d/cam/image_1"].shape == (6, 6, 3)  # the odd frame itself is kept too
 
 
 def test_streaming_writer_reports_write_errors(tmp_path):
@@ -214,3 +215,57 @@ def test_data_recorder_streams_images_caches_repeated_frames_and_validates(recor
 
     validation = DemoValidator().validate(rec.h5_file_path)
     assert validation.overall_status != CheckStatus.FAIL, validation.summary_text()
+
+
+@pytest.mark.parametrize("options", [{"compression": "gzip", "compression_opts": 4}, {"compression": "lzf"}, {}])
+def test_frames_compressed_on_the_pool_read_back_unchanged(tmp_path, monkeypatch, options):
+    """gzip frames are compressed on COMPRESS_THREADS and stored as raw chunks: h5py must read exactly the frames
+    (other compressions keep the plain write)."""
+    from relay_d.acquisition.qt_app.ui.record import h5_stream_writer as mod
+
+    monkeypatch.setattr(mod.user_settings, "h5_compression", lambda: dict(options))
+    rng = np.random.default_rng(0)
+    frames = [rng.integers(0, 255, (36, 64, 3), dtype=np.uint8) for _ in range(12)]
+    path = tmp_path / "demo.h5"
+    with h5py.File(path, "w") as f:
+        writer = StreamingH5Writer(f, "d", max_queue_bytes=64 * 1024**2)
+        assert (writer._pool is not None) == (options.get("compression") == "gzip")
+        for i, frame in enumerate(frames):
+            sample = _img(0, shape=frame.shape)
+            sample["data"] = frame
+            writer.enqueue("cam", sample, repeat=2 if i == 0 else 1)  # a leading repeat: one chunk, stored twice
+        ok, _, err = writer.finish()
+        assert ok and err is None
+    with h5py.File(path, "r") as f:
+        ds = f["data/d/cam/images"]
+        assert ds.compression == options.get("compression")
+        assert np.array_equal(ds[()], np.stack([frames[0]] + frames))
+
+
+def test_a_held_frame_is_compressed_and_counted_once(tmp_path, monkeypatch):
+    """A camera slower than recording_frequency repeats its last frame (the same array) every tick: it is compressed
+    once and not counted again against the buffer, while every tick still gets its row."""
+    from relay_d.acquisition.qt_app.ui.record import h5_stream_writer as mod
+
+    monkeypatch.setattr(mod.user_settings, "h5_compression", lambda: {"compression": "gzip", "compression_opts": 4})
+    calls = []
+    real = mod.zlib.compress
+    monkeypatch.setattr(mod.zlib, "compress", lambda *a: (calls.append(1), real(*a))[1])
+    slow = _img(1)  # the same sample object for 5 ticks
+    path = tmp_path / "demo.h5"
+    with h5py.File(path, "w") as f:
+        writer = StreamingH5Writer(f, "d", max_queue_bytes=64 * 1024**2)
+        for i in range(5):
+            before = writer.queued_bytes
+            assert writer.enqueue("slow", slow)
+            if i:  # the held frame adds nothing (the writer draining meanwhile can only lower the count)
+                assert writer.queued_bytes <= before
+            writer.enqueue("fast", _img(10 + i))
+        writer.enqueue("slow", _img(3))  # a new frame: compressed and counted
+        ok, _, err = writer.finish()
+        assert ok and err is None
+    assert len(calls) == 2 + 5  # slow: 2 distinct frames; fast: 5
+    with h5py.File(path, "r") as f:
+        ds = f["data/d/slow/images"][()]
+        assert ds.shape[0] == 6 and (ds[:5] == 1).all() and (ds[5] == 3).all()
+        assert [int(x[0, 0, 0]) for x in f["data/d/fast/images"][()]] == [10, 11, 12, 13, 14]

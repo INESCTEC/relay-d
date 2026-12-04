@@ -30,6 +30,8 @@ It is composed of three subsystems that interoperate directly:
 - **`relay_d.acquisition`** — the `RelayDApp` GUI: records robot sensor data (topics + TF) to HDF5 per a YAML config, and converts recordings to Robomimic or LeRobot format. Also exposes a headless `AppAPI` for programmatic recording that runs the same code as the GUI (same config checks, same start/stop, same conversion and files).
 - **`relay_d.dispatch`** — the `lfd-inference-node` CLI: runs a trained LfD policy live on the robot. Also exposes a programmatic `InferenceSession` API.
 - **`relay_d.training`** — the `relay-d-train` CLI and the Train tab: starts and follows robomimic and LeRobot training runs.
+- **`relay_d.rl`** — the `relay-d-rl` CLI: success rates and policy analysis from labelled recordings, and residual RL
+  (task config, episode loop, SAC actor and learner) on top of a trained policy.
 - **`relay_d.utils`** — utilities shared by all of them: user settings, colored logger, config loader, QoS, TF-topic and ROS media helpers.
 
 See [Architecture diagrams](#6-architecture-diagrams) for how these pieces fit together.
@@ -98,7 +100,7 @@ Keep dependencies up to date to avoid security vulnerabilities and compatibility
 **Quick install** (Ubuntu 24.04 with [ROS 2 Jazzy](https://docs.ros.org/en/jazzy/Installation/Ubuntu-Install-Debs.html) already installed):
 
 ```bash
-git clone git@github.com:pascd/Relay-D.git && cd Relay-D
+git clone git@github.com:INESCTEC/relay-d.git && cd relay-d
 ./scripts/install.sh            # --no-lerobot / --no-robomimic to skip a training environment
 ```
 
@@ -118,8 +120,8 @@ sudo apt install python3-pip python3-numpy python3-yaml python3-opencv python3-p
 
 # 2. Clone
 cd ~/ros2_ws/src
-git clone git@github.com:pascd/Relay-D.git
-cd Relay-D
+git clone git@github.com:INESCTEC/relay-d.git
+cd relay-d
 
 # 3. Install (system Python: what apt lacks, then relay_d without letting pip replace the apt packages)
 pip install --user --break-system-packages h5py "pyarrow<21" av "pyqtgraph>=0.13.7"
@@ -148,182 +150,286 @@ This is a plain pip package (not a colcon/ament package) — no `colcon build` s
 
 ## 5. Usage
 
-### Recording data (RelayDApp)
+### The pipeline
 
-```bash
-RelayDApp
+```
+ config ──► record ──► review & label ──► convert ──► train ──► run on the robot ──► measure ──► improve
+ (5.1)      (5.2)      (5.3)              (5.4)       (5.5)     (5.6)                (5.7)       (5.7, 5.8: RL)
+              ▲                                                                                     │
+              └────────────────────── more demos, corrections, labelled attempts ◄──────────────────┘
 ```
 
-Pages:
+Every step has a GUI page (`RelayDApp`), a command and a Python API. They run the same code and write the same files.
+**Step-by-step tutorials, with a screenshot of every page and its terminal equivalent: [docs/tutorials](docs/tutorials/README.md).**
 
-- **Import** (Configuration): load, validate and edit your YAML, or build one from the running robot ("Build from ROS").
-- **Start Recording** (Record): start/stop demos, with live sensor feeds.
-- **Review**: per-demo quality checks (sample rate, gaps, counts), plots of every recorded stream and camera playback.
-- **Data Post Process**: convert recordings to Robomimic or LeRobot format; a config can be loaded here without the robot running.
-- **Train**: start and follow robomimic / LeRobot training runs.
-- **Run**: run a trained policy on the robot (with a dry-run mode that moves nothing).
-- **Settings**: every default, saved to `~/.relayd_settings.json` (see [Settings](#settings)).
-
-| | |
-|---|---|
-| ![Configuration page](./img/screenshots/config.png) Configuration | ![Review page](./img/screenshots/review.png) Review |
-| ![Data Post Process page](./img/screenshots/postprocess.png) Data Post Process | ![Train page](./img/screenshots/train.png) Train |
-| ![Run page](./img/screenshots/run.png) Run | ![Settings page](./img/screenshots/settings.png) Settings |
-
-*Screenshots taken from a real `RelayDApp` session recording synthetic `/joint_states` and camera topics.*
+| Step | GUI page | Command | Python | Tutorial |
+|---|---|---|---|---|
+| 5.1 Config | Import / Build from ROS | (a YAML file) | — | [2](docs/tutorials/02_config.md) |
+| 5.2 Record | Start Recording | — | `AppAPI.start_recording / stop_recording` | [3](docs/tutorials/03_record.md) |
+| 5.3 Review & label | Review | `relay-d-label` | `AppAPI.set_outcome`, `relay_d.acquisition.outcomes` | [4](docs/tutorials/04_review_and_label.md) |
+| 5.4 Convert | Data Post Process | `relay-d-convert` | `AppAPI.convert_recording_to_dataset` | [5](docs/tutorials/05_convert.md) |
+| 5.5 Train | Train | `relay-d-train` | `relay_d.training.launcher` | [6](docs/tutorials/06_train.md) |
+| 5.6 Run | Run | `lfd-inference-node` | `InferenceSession` | [7](docs/tutorials/07_run.md) |
+| 5.7 Measure / analyse | RL page: Report (`report`) | `relay-d-rl report / prepare` | `relay_d.rl.report / prepare` | [8](docs/tutorials/08_measure.md) |
+| 5.8 Residual RL | RL page: learner start / stop, rl environment | `relay-d-rl env / learn` | `relay_d.rl` (+ a robot session) | [9](docs/tutorials/09_residual_rl.md) |
 
 Everything lands in the recordings folder (Settings), named by what it holds:
 
 ```
 <recordings folder>/
   2026-11-02_15-00-00_Recording/     the demos of one recording session (*.h5)
-  2026-11-02_15-10-00_Robomimic/     dataset_<time>_Robomimic.h5, its configs and action_dispatcher/
-  2026-11-02_15-12-00_Lerobot/       dataset_<time>_Lerobot/ (the LeRobot dataset folder), configs and action_dispatcher/
+  2026-11-02_15-10-00_Robomimic/     dataset_<time>_Robomimic.h5, its configs, action_dispatcher/, training_runs/
+  2026-11-02_15-12-00_Lerobot/       dataset_<time>_Lerobot/ (LeRobot folder), configs, action_dispatcher/, training_runs/
 ```
 
-### Building the acquisition config from the running robot
+| | |
+|---|---|
+| ![Configuration page](./img/screenshots/config.png) Configuration | ![Review page](./img/screenshots/review.png) Review |
+| ![Data Post Process page](./img/screenshots/postprocess.png) Data Post Process | ![Train page](./img/screenshots/train.png) Train |
+| ![Run page](./img/screenshots/run.png) Run | ![RL page](./img/screenshots/rl.png) RL |
+| ![Record page](./img/screenshots/record.png) Record | ![Settings page](./img/screenshots/settings.png) Settings |
 
-On the **Config** page, the **Build from ROS** tab writes `acquisition_config.yaml` for you (start your robot's drivers first):
+*Screenshots of the real `RelayDApp`, run offscreen on synthetic topics by `scripts/docs_screenshots.py` (run it again when the GUI changes).*
 
-1. **Sources**: topics of the live graph (filter, double-click to add; or type a topic the graph does not show yet) and TF frames (a parent and a child, any connected pair).
-2. **Inputs**: output group, modality (`depth`, `scan`), `joint_names` (**Read joint names from the topic** takes them from one live message), gap filling. The first word of an input name (`image_`, `joint_`, `pose_`, `tf_`, ...) picks its live view on the Record page, and is suggested for you.
-3. **Observations**: tick message fields to fill the specs of a stream (`joint_1.position[:]`, `tf_eef.translation.x`; edit the text for arithmetic, `sin()/cos()` or a single element), roll/pitch/yaw for quaternions. Values stay in real units: robomimic and LeRobot normalize with the dataset's stats. Images and point clouds are added as camera observations.
-4. **Actions**: tick the streams that form the action, in order, with optional delta.  5. **Recording**: name, frequency, buffer, sync.
-6. **Review**: the YAML, the problems found (errors block saving) and **Save and use now**, which loads it like any hand-written file. **Edit loaded config** brings an existing file back into the builder.
+### 5.1 Write the acquisition config
 
-The headless `AppAPI`, `relay-d-convert` and the other tools still take a ready-made config file. `AppAPI.delete_demo(path)` rejects a recorded demo like Review > Delete / Reject Demo (file deleted, left out of the session's conversion). The train / validation split and the LeRobot options (task, robot type, video settings) stay in `postprocess_config.yaml`; the robomimic policy is chosen on the Train tab.
+Step by step, with screenshots: [docs/tutorials/02_config.md](docs/tutorials/02_config.md).
 
-### Converting recordings without the GUI
+One YAML says what is recorded (topics, TF), which **observations** a policy sees (streams built from message
+fields) and which streams form the **action**.
+
+The easiest way to write it: **Config → Build from ROS**, with the robot's drivers running.
+1. **Sources:** pick live topics and TF frame pairs.
+2. **Inputs:** set the modality and the `joint_names` (**Read joint names from the topic**).
+3. **Observations:** tick message fields (`joint_1.position[:]`, `tf_eef.translation.x`; arithmetic and
+   `sin()` / `cos()` allowed). Cameras are added as image observations. Values stay in real units: the training
+   libraries normalise.
+4. **Actions:** the streams that form the action, in order, absolute or delta.
+5. **Recording:** name, frequency, buffer, sync.
+6. **Review:** errors block saving. **Save and use now** loads it. **Edit loaded config** brings a file back.
+
+Things to know:
+- **An action is the next measured value:** `action[t] = stream[t+1]`. The policy learns what the robot did, not
+  what it was commanded.
+- **`recording_frequency` is the policy's rate too:** a demo more than 10 % off it fails the after-recording check.
+
+### 5.2 Record
+
+Step by step, with screenshots: [docs/tutorials/03_record.md](docs/tutorials/03_record.md).
+
+`RelayDApp` → **Start Recording**: Start / Stop per demo, with live views of every input.
+- **Before recording:** a config whose topics or TF are not live is refused before anything is recorded.
+- **After each demo:** a check runs (rate, gaps, sample counts).
+- **Headless:** `AppAPI(config, output_dir)` with `start_recording()` / `stop_recording()` / `delete_demo(path)`
+  runs the same code (a robot's own teleop script, for example).
+
+### 5.3 Review and label (success / failure)
+
+Step by step, with screenshots: [docs/tutorials/04_review_and_label.md](docs/tutorials/04_review_and_label.md).
+
+- **Review page:**
+  - plays back every recorded stream and camera;
+  - shows the check of each demo;
+  - **✔ Success / ✖ Failure / Clear** label the selected demo, and a filter shows one outcome;
+  - **Delete / Reject** removes a bad demo.
+- **Record page:** with the setting *Ask success / failure after each demo* (off by default), Stop asks right away.
+- **Command line:**
+
+  ```bash
+  relay-d-label set rec.h5 --outcome success
+  relay-d-label set rec.h5::demo_1 --outcome failure --reason timeout --note "RAM stuck"
+  relay-d-label list recordings/                       # every demo, its label, the counts
+  relay-d-label export recordings/ --format csv --output labels.csv
+  ```
+
+**The label is stored inside the recording** (attributes of `data/<demo>/metadata`), so it travels with the file.
+A failure says how it ended:
+- `failure`: it really failed (terminal).
+- `timeout`, `operator_stop`, `safety_stop`: it was **stopped before the end**. This is not terminal: RL must not
+  learn that those states are hopeless.
+
+A label set automatically (`classifier`, `physical_check`) never replaces one set by a person, or one recorded by
+an RL episode (`episode`), unless forced.
+
+### 5.4 Convert to a training dataset
+
+Step by step, with screenshots: [docs/tutorials/05_convert.md](docs/tutorials/05_convert.md).
 
 ```bash
-# LeRobotDataset v3.0 (needs: pip install ".[lerobot]")
-relay-d-convert --config acquisition_config.yaml --format lerobot \
-    --input recordings/ --output my_lerobot_dataset
-
-# Robomimic HDF5
-relay-d-convert --config acquisition_config.yaml --format robomimic \
-    --input recordings/ --output out/dataset.h5
+relay-d-convert --config acquisition_config.yaml --format robomimic --input recordings/ --output out/dataset.h5
+relay-d-convert --config acquisition_config.yaml --format lerobot  --input recordings/ --output my_lerobot_dataset
+relay-d-convert --config acquisition_config.yaml --format robomimic --input recordings/ --check   # dry run
 ```
 
-No ROS or display is needed. `--input` takes `.h5` files and/or directories (searched recursively).
-Format options (train / validation split, LeRobot task, ...) are read from
-`--options` or a `postprocess_config.yaml` next to the config; see
-`relay_d/acquisition/qt_app/ui/config/templates/postprocess_config_template.yaml`. A broken options file stops the conversion (CLI, `AppAPI`
-and the Post-process page alike), and all three write the same dataset and the same files next to it.
-`relay-d-convert --check` (no `--output` needed) and the Post-process page run the same pre-check before anything is written: for each
-demo its sample count, recorded rate, the config it was recorded with, and whether it converts or why not; and the layout that will be
-written (robomimic keys and shapes, action columns, masks; LeRobot features, fps, task). A configured stream that is in none of the
-selected recordings stops the conversion and names the streams the recordings do have and the config they were recorded with; a demo
-recorded with another config or `recording_frequency` is skipped with that config named. The page adds recordings by file or by folder
-(recursive, like `--input`), drops selected ones with **Remove selected** or the Delete key (nothing is deleted from disk), and its Convert button says how many demos will be converted.
+- **Inputs and outputs:**
+  - `--input` takes files and folders (searched recursively).
+  - No ROS or display is needed.
+  - Next to the dataset: the configs used and **`action_dispatcher/`** (`obs_config.yaml`, an
+    `action_config.yaml` template, `inference_script.py`), which inference needs.
+- **Format options:** the train / validation split and the LeRobot task, robot type and video settings come from
+  `postprocess_config.yaml` (`--options`, or one next to the config; template in
+  `relay_d/acquisition/qt_app/ui/config/templates/`).
+- **Smaller images: `--image-size 320x180`** (or `images: {size: [320, 180]}` in `postprocess_config.yaml`):
+  - every camera (colour and depth) is resized when converting; policies use ~84–256 px, so 720p / 1080p only costs
+    disk and GPU memory;
+  - the size is written into `action_dispatcher/obs_config.yaml` (`resize:`), and inference resizes the live images
+    with the same function: training and the robot see the same pixels;
+  - keep the recordings: converting again at another size needs no new demos.
+- **`--check`** (and the Post-process page, always) shows, before anything is written:
+  - each demo: samples, rate, the config it was recorded with, its label, and whether it converts or why not;
+  - the output layout.
+- **Outcome labels:**
+  - `--outcomes success` (Post-process: *Successes only*) converts only those, which is **filtered behaviour
+    cloning**;
+  - `--unlabelled-as success|failure|exclude`: the default, `success`, gives exactly the output of earlier
+    releases;
+  - the last step's reward is 1 for a success; `done` is 0 for a stop before the end;
+  - LeRobot datasets also get `next.reward` / `next.done` columns, only when labels exist.
 
-### Running inference on the robot
+### 5.5 Train
 
-Two policy backends, picked from the checkpoint (`--backend auto`, the default) or set with `--backend robomimic|lerobot`:
+Step by step, with screenshots: [docs/tutorials/06_train.md](docs/tutorials/06_train.md).
 
 ```bash
-# robomimic: a .pth checkpoint, run with robomimic's own RolloutPolicy
-lfd-inference-node --checkpoint path/to/model.pth \
-    --obs-config path/to/obs_config.yaml --action-config path/to/action_config.yaml --device cpu
-
-# LeRobot: the pretrained_model folder of a checkpoint (ACT, Diffusion, ...), run with LeRobot
-lfd-inference-node --checkpoint path/to/run/output/checkpoints/last/pretrained_model \
-    --obs-config path/to/obs_config.yaml --action-config path/to/action_config.yaml --device cpu
+relay-d-train --folder <Post-process output folder> --epochs 200                       # robomimic (bc_rnn_gmm)
+relay-d-train --folder <folder> --format lerobot --policy act --steps 50000            # LeRobot ACT
+relay-d-train --folder <folder> --augment          # random crop + colour on the camera images while training
+relay-d-train --folder <folder> --list             # runs of this folder; --stop <run>; --dry-run prints the command
 ```
 
-Data Post Process, `relay-d-convert` and `AppAPI` write `acquisition_config.yaml`, `postprocess_config.yaml` (when one was used) and `action_dispatcher/` next to every dataset (next to the `.h5`, or beside the LeRobot dataset folder): `obs_config.yaml` made from your acquisition
-config, an `action_config.yaml` template to adapt, and an `inference_script.py`.
+The **Train** tab does the same and follows the runs (status, stop, log). Runs live in `training_runs/<run>/` next
+to the dataset (`run.json`, `train.log`, the checkpoints) and keep going if Relay-D closes.
 
-For LeRobot the node feeds the policy what the dataset had: the vector observations side by side as `observation.state` (in the order of
-the dataset's `meta/info.json`, found through the checkpoint's `train_config.json`; `--state-keys a,b` overrides it) and each camera as
-`observation.images.<name>` (BGR to RGB, scaled to [0, 1]). LeRobot normalizes with the statistics saved in the checkpoint. The node runs at the rate
-the policy was trained at (the `recording_frequency`, stored in the LeRobot dataset's fps or in the robomimic checkpoint) unless `--hz` says otherwise, and warns when they differ: each
-predicted action is one step of the demos, so another rate makes the robot move faster or slower than you showed it. For the same reason a
-demo whose recorded rate is more than 10% off `recording_frequency` fails the after-recording check and is left out of robomimic and LeRobot datasets.
-robomimic checkpoints trained on data converted before this release have no rate: pass `--hz` equal to the recording frequency. The Python that
-runs the node needs `lerobot`; LeRobot 0.6 needs torch < 2.12, so it usually lives in its own virtual environment with ROS 2 sourced.
+- **Environments:**
+  - training runs in its own environment per library: **Set up … environment** on the Train tab builds
+    `~/.relayd/envs/robomimic` or `~/.relayd/envs/lerobot` (several GB);
+  - otherwise the "Python for robomimic / LeRobot" setting, else the running Python;
+  - "Check environment" tests it;
+  - inference uses the same environments.
+- **Policies:**
+  - robomimic: `bc_rnn_gmm`, `bc_transformer_gmm`, `diffusion_policy`;
+  - LeRobot: `act`, `diffusion`, and `smolvla`. SmolVLA is a vision-language model fine-tuned from
+    `lerobot/smolvla_base`: fewer demos, a CUDA GPU of 8 GB, about 1 GB downloaded once.
+  - Every LeRobot policy needs a camera.
+- **Augment:** helps a policy cope with light and framing changes with fewer demos. The dataset is not changed.
+- **GPU memory:** robomimic's default batch (100 × sequence 10) can exceed 8 GB with two cameras; lower
+  `--batch-size`.
 
-At startup the node checks `action_config.yaml` against the model: an index past the model's action stops it, and action columns no entry
-sends are listed in a warning. `--dry-run` runs the whole loop on the live robot's sensors but logs every command and stop instead of
-sending it (config errors still stop startup): use it for the first run of a new checkpoint or action config.
+### 5.6 Run the policy on the robot
 
-`action_config.yaml` entries can also limit each command to `max_step` from the robot's measured position (its `JointState`),
-like LeRobot's `max_relative_target`, and send a `trajectory_msgs/JointTrajectory` to a `ros2_control`
-`joint_trajectory_controller` (`trajectory: true`): the driver (e.g. RTDE for UR, FRI for KUKA) interpolates it in real
-time. A LeRobot ACT policy sends its whole action chunk as one trajectory every `n_action_steps` ticks; other policies send
-one point per tick. See the template's quick reference.
-
-The **Run** tab does the same from the GUI: choose the checkpoint and the dataset's `action_dispatcher/` folder (or the Post-process output
-folder holding it), keep **Dry run** checked for a first look, and press **Start**; the log shows the node's output. **STOP** sends SIGTERM,
-which the node handles like Ctrl+C: it sends each entry's `stop:`, cancels any action goal still running, and closes; closing Relay-D stops a running policy the same way.
-The node runs in its own process group, so Ctrl+C in the terminal that started Relay-D stops it once, through Relay-D. A model error ends
-the run with exit code 1 (shown as Failed). The node sends the stop on SIGTERM and SIGINT (Ctrl+C) alike. `InferenceSession` used from Python has the same
-defaults as the node (`device`: the `infer_device` setting; `run(hz=None)`: the policy's rate, else `infer_hz`).
-
-See `relay_d/dispatch/inference_node.py` and `relay_d/dispatch/config_templates/*.yaml` for the full set of options and config syntax.
-
-### Training a policy (Train tab or `relay-d-train`)
-
-No environment yet? On the Train tab, **Set up lerobot / robomimic environment** builds one in `~/.relayd/envs/lerobot` or `~/.relayd/envs/robomimic` (Python 3.12, several GB, a few minutes; uses `uv` if installed; robomimic from a pinned
-source commit) and uses it by default for training **and for `lfd-inference-node`** (it starts again in that environment when the backend's package is missing in the Python that launched it). The rule everywhere: the
-"Python for LeRobot / robomimic" setting, else the environment built here, else the running Python. Your other Pythons are not changed. Pressing the button again with a built environment just uses it.
-
-The **Train** tab starts robomimic or LeRobot training on a dataset made by **Data Post Process** (or
-`relay-d-convert`). Choose the folder, pick a policy, change the main parameters (epochs / steps, batch size,
-learning rate, ...) and press **Start Training**. It opens a terminal window; training keeps running if you
-close Relay-D, and the table in the tab follows the runs (status, stop, follow the log). Each run has its own
-folder `training_runs/<format>_<time>/` next to the dataset (command, config, `train.log`).
+Step by step, with screenshots: [docs/tutorials/07_run.md](docs/tutorials/07_run.md).
 
 ```bash
-relay-d-train --folder ~/lfd_recordings/2026-10-23_10-00-00_Robomimic --epochs 200          # robomimic
-relay-d-train --folder <folder> --format lerobot --policy act --steps 50000 \
-              --python ~/venvs/lerobot/bin/python --extra=--log_freq=50                       # LeRobot
-relay-d-train --folder <folder> --augment      # random image augmentation while training
-relay-d-train --folder <folder> --dry-run      # print the command only
-relay-d-train --folder <folder> --list         # runs of this folder (also --stop <run>)
+lfd-inference-node --checkpoint model.pth \
+    --obs-config <dataset>/action_dispatcher/obs_config.yaml --action-config action_config.yaml --dry-run
+lfd-inference-node --checkpoint <run>/output/checkpoints/last/pretrained_model ...     # LeRobot
 ```
 
-Training runs with the Python you choose per format (default: the one running Relay-D), which must have
-`robomimic` (>=0.4, from source, see Installation) or `lerobot` installed. Use "Check environment" in the tab
-to test it. LeRobot pins its own torch range (0.6.x needs torch below 2.12), so it usually belongs in its own virtual
-environment: `pip install 'lerobot[training]'` (plus `'lerobot[diffusion]'` for Diffusion, `'lerobot[smolvla]'` for SmolVLA; the
-**Set up lerobot environment** button installs all three, press it again to add SmolVLA to an older environment). All LeRobot policies
-need at least one camera in the dataset. Policies: robomimic `bc_rnn_gmm`, `bc_transformer_gmm`, `diffusion_policy`; LeRobot `act`,
-`diffusion` (trained from scratch) and `smolvla`. The policy is chosen only here (`--policy`; robomimic default `bc_rnn_gmm`, or the
-`robomimic_config.json` an older Post-process saved in the folder). Anything else goes in "Extra arguments".
-**Augment images** (`--augment`, or the Train tab checkbox) changes the camera images at random at each training step, so a policy
-copes with small differences (light, framing) with fewer demos: robomimic takes a random crop of 90% of each image (a centre crop when
-the policy runs) and changes its colours a little (brightness, contrast, saturation, hue, with LeRobot's default ranges); LeRobot
-applies its image transforms (colour, sharpness, small shift / rotation). The dataset is not changed.
+The node reads the sensors (`obs_config.yaml`), runs the policy in its own worker process (the library's
+environment), and sends the action as `action_config.yaml` maps it: to topics, action servers, or a
+`ros2_control` `JointTrajectory`.
 
-**SmolVLA** is a small vision-language-action model (about 450M parameters) pretrained on many community robot datasets: Relay-D
-fine-tunes it from `lerobot/smolvla_base` instead of training from zero, so it usually needs fewer demos. It follows the dataset's task
-sentence (Post-process → LeRobot `task`), and `lfd-inference-node` gives it the same sentence (or `--task "..."`). The first run downloads
-the pretrained model from the Hugging Face Hub (internet once, about 1 GB); it needs a CUDA GPU (8 GB is enough). Larger VLAs (pi0, pi0.5,
-GR00T) need well over 8 GB to fine-tune and are not offered.
-Without a display (SSH) the run starts in the background and logs to `train.log`.
+**First run of a new checkpoint or `action_config`:** use `--dry-run`. It runs the whole loop on the live sensors
+and only logs the commands.
+
+**`action_config.yaml`:**
+- `limits`: clamp each command (real units; `scripts/extract_joint_limits.py` prints a URDF's joint limits).
+- `max_step`: keep each command within that distance of the robot's **measured** position.
+- `stop:`: values sent when inference stops (stale inputs, model error, Ctrl+C).
+- `trajectory: true`: send a `JointTrajectory`. ACT sends its whole chunk.
+
+At startup the node checks the action indices against the model.
+
+**Rate:** the node runs at the rate the policy was trained at. Another rate makes the robot move faster or slower
+than the demos.
+
+**LeRobot state order:** the node feeds the vector observations as `observation.state` in the training dataset's
+order, read through the checkpoint.
+- If the dataset folder was moved, it is found next to the checkpoint's run.
+- Failing that, the order falls back to `obs_config.yaml` with a warning: check it, or pass `--state-keys`.
+
+**Run tab:** choose the checkpoint and the dataset's `action_dispatcher/` folder, keep **Dry run** for a first
+look, **Start**. **STOP** sends the `stop:` values and cancels goals.
+
+**From Python:** `InferenceSession` runs the same loop step by step (`get_observation`, `predict`, `dispatch`,
+which returns the command as it was sent after the limits).
+
+### 5.7 Measure and improve
+
+Step by step, with screenshots: [docs/tutorials/08_measure.md](docs/tutorials/08_measure.md).
+
+Record attempts while the policy runs (with the robot's own session, or `AppAPI`) and label them (5.3). Then:
+
+```bash
+relay-d-rl report attempts/ demos/                 # success rate per checkpoint, how attempts ended, peak force, odd demos
+relay-d-rl prepare --dataset ds.h5 --checkpoint model.pth    # the policy replayed over a converted (robomimic) dataset
+relay-d-rl report demos/ --prepared ds.prepare.h5  # + where the policy disagrees with the demos (per tenth of an episode)
+```
+
+- **`report`:**
+  - groups attempts by the checkpoint stored with their label;
+  - flags demos with long pauses in the middle, or that took over 2× the median success.
+- **`prepare`:**
+  - stores what the policy would have done at every recorded step;
+  - the phases where it disagrees with you are where it will fail;
+  - it is also the demos' input to RL (5.8).
+- **To improve:**
+  - add demos where `report` shows failures;
+  - add corrections recorded while taking over a running policy (DAgger: a robot session);
+  - retrain on the successes only (`--outcomes success`).
+
+### 5.8 Residual RL
+
+Step by step, with screenshots: [docs/tutorials/09_residual_rl.md](docs/tutorials/09_residual_rl.md).
+
+A small **residual actor** adds a correction δ to the imitation policy's action, and SAC learns it from real
+episodes and from the demos.
+- **Bounded:** `|δ| ≤ max_delta` per action column.
+- **Starts at exactly 0:** before learning, the robot runs the imitation policy unchanged.
+
+What Relay-D provides (`relay_d.rl`):
+
+| Piece | Role |
+|---|---|
+| `task.yaml` (`config.py`) | one file per task: base policy, start pose, time limit, safety, and the `residual:` section (`max_delta`, folder, demo `prepare` files, `eval_every`). Checked before the arm moves |
+| `episode.py` | the episode loop without robot code: start pose → policy ⇄ takeover → end. Each end gives a label (success, failure, timeout, safety stop) |
+| `relay-d-rl env` | builds `~/.relayd/envs/rl` (torch); or set `python_rl` |
+| `residual_node.py` | the inference process: sends `a_base + δ`, logs every step, and has `/rl/start_episode` / `/rl/end_episode` |
+| `relay-d-rl learn --task task.yaml` | the learner. It pre-trains on the demos (actor 1), then learns from each new episode (half demos, half episodes per batch) and saves a version each time. It runs as a stoppable run (`relay-d-train --folder <folder> --list`), at low CPU priority so the robot's inference keeps its rate, and resumes after a crash |
+| `buffer.py` | pairs each actor step with the episode's recording: the actor learns from what the arm **did** (takeovers included), not from what it asked |
+
+**The robot side** is a session that drives `episode.py` with keys, the start pose and the safety stops. For a UR5
+it is `rl_session.py` in its ROS 2 bringup package (`data_collection_bringup`); a new robot needs its own.
+
+Every `eval_every`-th episode runs the actor without exploration: that is the number to watch.
+
+**Today:**
+- the reward comes from the labels (a person's keys);
+- the actor sees the vector observations and `a_base`, not the cameras.
 
 ### Settings
 
-The **Settings** tab (tabs: General, Recording, Review, Post-process, Training, Inference) edits
-`~/.relayd_settings.json`. The same file is read by the command-line tools, so a value saved there is the
-default of `relay-d-train`, `relay-d-convert` (video quality, file sizes, splits), `lfd-inference-node`
-(`--device`, `--hz` when the policy has no rate of its own, `--max-obs-age`, `--obs-wait`, `--backend`) and the headless `AppAPI`. What changes the recorded data (`recording_frequency`, sync) comes only from the
-acquisition YAML; for the rest a command-line flag beats the setting, which beats the built-in default. Settings marked
-"(restart)" apply the next time Relay-D starts; the others apply immediately. The list of settings, with their
-defaults and tooltips, is the table `SETTINGS` in `relay_d/utils/user_settings.py`; `RELAYD_SETTINGS_FILE`
-points the tools at another file, and `RELAYD_LOG_LEVEL` overrides the log-level setting.
+The **Settings** tab (General, Recording, Review, Post-process, Training, Inference) edits
+`~/.relayd_settings.json`.
+- **The command-line tools read it too:** a setting is the default of `relay-d-train`, `relay-d-convert`,
+  `lfd-inference-node` and `AppAPI`.
+- **What wins:** a command-line flag beats the setting, which beats the built-in default.
+- **What it cannot change:** what changes the recorded data (`recording_frequency`, sync) comes only from the
+  acquisition YAML.
+- **When it applies:** settings marked "(restart)" apply at the next start.
+- **The full list:** `SETTINGS` in `relay_d/utils/user_settings.py`. `RELAYD_SETTINGS_FILE` points to another file;
+  `RELAYD_LOG_LEVEL` overrides the log level.
 
 ### Package layout
 
 ```
 relay_d/
-├── utils/              # shared utilities (colored logger, config loader, TF-topic and ROS media helpers)
-├── dispatch/           # policy inference + action dispatch (lfd-inference-node)
-├── training/           # start/follow robomimic and LeRobot training runs (relay-d-train, Train tab)
-└── acquisition/        # RelayDApp GUI + AppAPI (data recording + Robomimic/LeRobot conversion)
-    └── qt_app/ui/config/templates/   # default acquisition + post-process config templates
-scripts/                # standalone CLIs (extract_joint_limits.py, reprocess_recorded_data.py)
+├── acquisition/   # RelayDApp GUI, AppAPI, conversion (relay-d-convert), outcome labels (relay-d-label)
+├── dispatch/      # inference (lfd-inference-node, InferenceSession), policy workers, action dispatch
+├── training/      # training runs and environments (relay-d-train, Train tab)
+├── rl/            # analysis and residual RL (relay-d-rl): report, prepare, task.yaml, episodes, SAC, learner
+└── utils/         # settings, logger, config loader, TF / ROS helpers
+scripts/           # install.sh, extract_joint_limits.py, reprocess_recorded_data.py
 ```
 
 ---
@@ -339,6 +445,7 @@ The full pipeline — from YAML config, through recording and conversion, to tra
 ## 7. Known issues
 
 - **No automated test suite for ROS 2-dependent code paths.** CI builds the package and runs the ROS-free pytest suite (config parsing, dataset conversion); changes touching `rclpy`/`tf2_ros` code paths must currently be validated manually (e.g. running `RelayDApp`, recording a demo, converting it). See [CONTRIBUTING.md](CONTRIBUTING.md).
+- **Residual RL has only been tested in simulation (URSim).** Its reward comes from a person's labels, and the actor does not see the cameras yet. On a real robot keep `max_delta` small and the robot's own safety limits on.
 - **Checkpoints run code when loaded.** Robomimic `.pth` checkpoints are Python pickles, so loading one executes whatever is inside. Only load checkpoints you trained or trust. LeRobot checkpoints (safetensors) do not have this problem.
 - **`robomimic` version mismatch on PyPI.** The published `robomimic` package on PyPI only goes up to `0.3.0`, which is **not** compatible with checkpoints trained against a newer [ARISE-Initiative](https://github.com/ARISE-Initiative/robomimic) source checkout (this project targets `>=0.4`). You must install your own `robomimic` source checkout in editable mode before installing the `[robomimic]` extra — see [Installation](#4-installation).
 

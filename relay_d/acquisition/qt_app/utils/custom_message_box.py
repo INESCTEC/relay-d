@@ -105,6 +105,16 @@ class CustomMessageBox(QDialog):
         dlg.exec_()
 
     @staticmethod
+    def choose(message: str, options: list, title: str = "Question", parent=None):
+        """The label of the button clicked, or None (Esc / closed)."""
+        dlg = CustomMessageBox(title, message, CustomMessageBox.QUESTION, list(options), parent)
+        for i, btn in enumerate(b for b in dlg.findChildren(QPushButton) if b.text() in options):
+            btn.clicked.disconnect()
+            btn.clicked.connect(lambda _=False, i=i: dlg.done(100 + i))
+        code = dlg.exec_()
+        return options[code - 100] if 100 <= code < 100 + len(options) else None
+
+    @staticmethod
     def question(message: str, title: str = "Question", parent=None) -> bool:
         """Returns True if user clicked Yes, False if No."""
         dlg = CustomMessageBox(

@@ -6,6 +6,7 @@ from PyQt5.QtGui import QBrush, QColor, QFont, QKeySequence
 from PyQt5.QtWidgets import (
     QAbstractItemView,
     QButtonGroup,
+    QComboBox,
     QFileDialog,
     QGroupBox,
     QHBoxLayout,
@@ -37,7 +38,10 @@ from ..postprocess.postprocess_options import PostprocessOptions
 
 PRECHECK_COLUMNS = ("Demo", "Samples", "Rate (Hz)", "Recorded with", "Result")
 # Per-item colours cannot come from the QSS; the mid-tones the Review page uses read on both themes.
-_OK_COLOR, _FAIL_COLOR = "#16A34A", "#DC2626"
+_OK_COLOR, _FAIL_COLOR, _EXCLUDED_COLOR = "#16A34A", "#DC2626", "#6B7280"
+# Which demos to convert by outcome label (relay_d.acquisition.outcomes): (text, converter.outcome_filter)
+_OUTCOME_CHOICES = (("All demos", None), ("Successes only", {"success"}), ("Failures only", {"failure"}))
+_UNLABELLED_CHOICES = (("count as success", "success"), ("count as failure", "failure"), ("leave out", "exclude"))
 
 class _PrecheckTable(QTableWidget):
     """The pre-check table; the Delete key removes the selected recordings from the conversion."""
@@ -424,6 +428,25 @@ class PostProcessPage(QWidget):
             row.addWidget(b)
         layout.addLayout(row)
 
+        outcome_row = QHBoxLayout()
+        outcome_row.setSpacing(12)
+        outcome_row.addWidget(QLabel("Convert:"))
+        self.combo_outcomes = QComboBox()
+        self.combo_outcomes.addItems([text for text, _ in _OUTCOME_CHOICES])
+        self.combo_outcomes.setToolTip("Only demos with this outcome label (Review page / relay-d-label), e.g. "
+                                       "successes only to train on what worked.")
+        outcome_row.addWidget(self.combo_outcomes)
+        outcome_row.addWidget(QLabel("Unlabelled demos:"))
+        self.combo_unlabelled = QComboBox()
+        self.combo_unlabelled.addItems([text for text, _ in _UNLABELLED_CHOICES])
+        self.combo_unlabelled.setToolTip("What a demo without an outcome label counts as (default: a success, "
+                                         "as before labels existed)")
+        outcome_row.addWidget(self.combo_unlabelled)
+        outcome_row.addStretch(1)
+        for combo in (self.combo_outcomes, self.combo_unlabelled):
+            combo.currentIndexChanged.connect(self._on_outcome_choice)
+        layout.addLayout(outcome_row)
+
         self.label_precheck_error = QLabel()
         self.label_precheck_error.setObjectName("precheckError")
         self.label_precheck_error.setWordWrap(True)
@@ -482,6 +505,12 @@ class PostProcessPage(QWidget):
         split.setStretchFactor(1, 2)
         split.setChildrenCollapsible(False)
         layout.addWidget(split, 1)
+
+    def _on_outcome_choice(self, *_):
+        """The converter (and every copy the pre-check / conversion takes of it) follows the two choices."""
+        self.yaml_converter.outcome_filter = _OUTCOME_CHOICES[self.combo_outcomes.currentIndex()][1]
+        self.yaml_converter.unlabelled_as = _UNLABELLED_CHOICES[self.combo_unlabelled.currentIndex()][1]
+        self.refresh_precheck()
 
     def _blocked_before_check(self):
         """Why there is nothing to pre-check yet ("" when there is)."""
@@ -557,7 +586,9 @@ class PostProcessPage(QWidget):
                 str(d.get("samples", "")),
                 f"{rate:.1f}" if rate else "-",
                 (d.get("recorded_with") or "-") + (f" ({rec_hz:g} Hz)" if rec_hz else ""),
-                "\u2714 converts" if d.get("ok") else f"\u2716 {d.get('reason', '')}",
+                ("\u2714 converts" if d.get("ok") else d.get("reason", "") if d.get("excluded")
+                 else f"\u2716 {d.get('reason', '')}")
+                + ("" if d.get("outcome", "unlabelled") == "unlabelled" else f"  [{d['outcome']}]"),
             )
             for col, text in enumerate(cells):
                 item = QTableWidgetItem(text)
@@ -565,7 +596,8 @@ class PostProcessPage(QWidget):
                 if col == 0:
                     item.setData(Qt.UserRole, d.get("file", ""))  # a row stands for its recording file
                 if col == len(cells) - 1:
-                    item.setForeground(QBrush(QColor(_OK_COLOR if d.get("ok") else _FAIL_COLOR)))
+                    item.setForeground(QBrush(QColor(_OK_COLOR if d.get("ok") else
+                                                     _EXCLUDED_COLOR if d.get("excluded") else _FAIL_COLOR)))
                 self.table_precheck.setItem(row, col, item)
         self.table_precheck.resizeRowsToContents()
 
@@ -639,7 +671,7 @@ class PostProcessPage(QWidget):
             if not conv.convert_multiple_files(fmt, files, combined_output_path):
                 return False, None
             try:  # keep the configs used next to the dataset, plus the dispatcher files
-                write_dataset_files(output_dir, parser, conv.options.source)
+                write_dataset_files(output_dir, parser, conv.options.source, conv.options.image_size(), conv.joint_order)
             except Exception as e:
                 logger.error(f"Failed to write the config copies / action_dispatcher files: {e}")
                 return True, str(e) or type(e).__name__

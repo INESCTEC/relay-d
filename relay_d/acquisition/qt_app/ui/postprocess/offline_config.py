@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import os
 import shutil
-from typing import List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
 import yaml
 
@@ -78,11 +78,15 @@ def load_conversion_config(config_path: str, options_path: Optional[str] = None)
     return parser, options
 
 
-def write_dataset_files(output_dir: str, parser: YamlParser, options_source: Optional[str] = None) -> None:
+def write_dataset_files(output_dir: str, parser: YamlParser, options_source: Optional[str] = None,
+                        image_size: Optional[Tuple[int, int]] = None,
+                        joint_order: Optional[Dict[str, List[str]]] = None) -> None:
     """The files kept next to a converted dataset, the same for the GUI, AppAPI and relay-d-convert: the configs used
     (acquisition_config.yaml, postprocess_config.yaml) and action_dispatcher/ for lfd-inference-node.
     ``output_dir`` is the folder holding the dataset (for LeRobot the one above the dataset folder: where the
-    training launcher looks). Raises on failure; the dataset itself is already written then."""
+    training launcher looks). ``image_size``: the size the cameras were converted to, which inference must resize
+    the live images to (obs_config ``resize``). ``joint_order``: the recorded joint order of each JointState input
+    (YAMLDrivenConverter.joint_order), which inference reads the live joints in (obs_config ``joint_order``). Raises on failure; the dataset itself is already written then."""
     os.makedirs(output_dir, exist_ok=True)
     # A byte copy keeps the comments, but only while the file is still what was converted with
     # (the Config page can edit the config in memory); otherwise the data used is dumped.
@@ -98,7 +102,7 @@ def write_dataset_files(output_dir: str, parser: YamlParser, options_source: Opt
         shutil.copy2(options_source, options_target)
     dispatcher = os.path.join(output_dir, "action_dispatcher")
     os.makedirs(dispatcher, exist_ok=True)
-    if not parser.save_yaml_file(file_path=os.path.join(dispatcher, "obs_config.yaml"), data=parser.get_obs_config()):
+    if not parser.save_yaml_file(file_path=os.path.join(dispatcher, "obs_config.yaml"), data=parser.get_obs_config(image_size, joint_order)):
         raise RuntimeError("could not write action_dispatcher/obs_config.yaml")
     save_dispatch_templates(dispatcher)
 

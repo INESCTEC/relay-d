@@ -30,9 +30,10 @@ try:
     from .ui.review.review_page import ReviewPage
     from .ui.train.train_page import TrainPage
     from .ui.run.run_page import RunPage
+    from .ui.rl.rl_page import RLPage
 except ImportError as e:
     logger.error(f"Failed to import one or more UI pages: {e}")
-    ConfigPage = RecordPage = PostProcessPage = SettingsPage = ReviewPage = TrainPage = RunPage = None
+    ConfigPage = RecordPage = PostProcessPage = SettingsPage = ReviewPage = TrainPage = RunPage = RLPage = None
 
 
 class UI(QMainWindow):
@@ -67,6 +68,7 @@ class UI(QMainWindow):
             "btn_review",
             "btn_train",
             "btn_run",
+            "btn_rl",
         ])
 
         # After setup_menu_buttons(self, menu_buttons)
@@ -129,6 +131,8 @@ class UI(QMainWindow):
                 self.page_train_ui = TrainPage(self)
             if RunPage is not None:
                 self.page_run_ui = RunPage(self)
+            if RLPage is not None:
+                self.page_rl_ui = RLPage(self)
             if hasattr(self, "page_record") and hasattr(self, "page_config"):
                 self.page_record.connect_to_config_signals(
                     self.page_config.signal_manager
@@ -211,6 +215,7 @@ class UI(QMainWindow):
             "btn_review": self.page_review,
             "btn_train": self.page_train,
             "btn_run": self.page_run,
+            "btn_rl": self.page_rl,
         }
         if btn_name in page_mapping:
             try:
@@ -261,7 +266,7 @@ class UI(QMainWindow):
         except Exception as e:
             logger.error(f"Erro ao recarregar QSS: {e}")
 
-    _ICON_BUTTONS = ("btn_start", "btn_data_post_process", "btn_review", "btn_train", "btn_run", "btn_import",
+    _ICON_BUTTONS = ("btn_start", "btn_data_post_process", "btn_review", "btn_train", "btn_run", "btn_rl", "btn_import",
                      "btn_start_record", "btn_stop_record", "btn_settings", "btn_help")
 
     def _apply_stylesheet(self, qss):

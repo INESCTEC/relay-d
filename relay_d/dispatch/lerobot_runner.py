@@ -58,10 +58,23 @@ def _train_config(checkpoint: Path) -> dict:
 
 
 def _dataset_root(checkpoint: Path) -> Optional[Path]:
+    """The training dataset of ``checkpoint``. train_config.json keeps its absolute path; when the folder was moved
+    (copied to another disk, /tmp cleaned...), the dataset is found where Relay-D's training puts runs: next to the
+    run folder (<base>/training_runs/<run>/.../pretrained_model -> <base>/<dataset name>). Without it the state order
+    falls back to obs_config.yaml, which need not be the training order: the policy would get its state shuffled."""
     try:
-        return Path(_train_config(checkpoint)["dataset"]["root"])
+        root = Path(_train_config(checkpoint)["dataset"]["root"])
     except (KeyError, TypeError):
         return None
+    if (root / "meta" / "info.json").exists():
+        return root
+    for parent in Path(checkpoint).resolve().parents:
+        if parent.name == "training_runs":  # launcher.RUNS_DIRNAME
+            moved = parent.parent / root.name
+            if (moved / "meta" / "info.json").exists():
+                return moved
+            break
+    return root
 
 
 def fine_tuned(checkpoint: Path) -> bool:

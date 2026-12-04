@@ -349,3 +349,17 @@ def test_only_policies_whose_chunk_is_what_they_execute_send_chunks(cfg, steps):
     from relay_d.dispatch.lerobot_runner import chunk_steps
 
     assert chunk_steps(types.SimpleNamespace(**cfg)) == steps
+
+
+def test_a_moved_training_dataset_is_found_next_to_its_run(tmp_path):
+    """The whole folder copied elsewhere (here: /tmp emptied by a reboot): train_config.json still names the old
+    place. Without this the state order fell back to obs_config.yaml's (alphabetical here) and was silently wrong."""
+    base = tmp_path / "moved" / "dataset_lerobot"
+    ck = base / "training_runs" / "lerobot_1" / "output" / "checkpoints" / "000200" / "pretrained_model"
+    ck.mkdir(parents=True)
+    (base / "ur5" / "meta").mkdir(parents=True)
+    (base / "ur5" / "meta" / "info.json").write_text(json.dumps({"features": {"observation.state": {"names": ["j.0"]}}}))
+    (ck / "train_config.json").write_text(json.dumps({"dataset": {"root": "/tmp/gone/dataset_lerobot/ur5"}}))
+    assert dataset_info(ck)["features"]["observation.state"]["names"] == ["j.0"]
+    (base / "ur5" / "meta" / "info.json").unlink()  # not there either: no info (the runner then warns and falls back)
+    assert dataset_info(ck) is None

@@ -40,6 +40,7 @@ class StreamBuilder:
         self._joint_filter_warned = {}
         self._joint_last_full = {}  # per joint-filtered input: its last message with every configured joint
         self._unsupported_type_warned = set()
+        self._width_warned = set()  # streams warned once about a row of another width
         self.build_errors = []
         self._build_stream_extractors()
 
@@ -135,9 +136,10 @@ class StreamBuilder:
         return filtered
 
     def apply_joint_filter(self, input_name: str, msg):
-        """_filter_joints for the raw input recording, which cannot take None: the message as is until the first full one."""
-        filtered = self._filter_joints(input_name, msg)
-        return msg if filtered is None else filtered
+        """_filter_joints for the raw input recording: None until the first full message (held like a missing one).
+        Passed through unfiltered, a narrow first message (a gripper-only publisher) was saved as the input's
+        joint_names, the joint order the conversion writes for inference."""
+        return self._filter_joints(input_name, msg)
 
     def _warn_unsupported_type(self, stream_name: str, input_name: str, msg) -> None:
         """Log once per stream why it's producing no data: the input resolved
@@ -191,6 +193,15 @@ class StreamBuilder:
                 rows[stream_name] = None
         for stream_name, row in rows.items():
             buf = self._stream_buffers.setdefault(stream_name, [])
+            last = self._stream_last_valid.get(stream_name)
+            if row is not None and last is not None and len(row) != len(last):
+                # e.g. arm and gripper on one topic without joint_names: a row of another width would make the whole
+                # demo unsaveable (np.array of ragged rows); held like a missing value instead.
+                if stream_name not in self._width_warned:
+                    self._width_warned.add(stream_name)
+                    logger.warning(f"Stream '{stream_name}': a row of {len(row)} values instead of {len(last)}; "
+                                   "holding the last row (set joint_names on that input to keep one width).")
+                row = None
             if row is not None:
                 self._stream_last_valid[stream_name] = row
                 buf.append(row)

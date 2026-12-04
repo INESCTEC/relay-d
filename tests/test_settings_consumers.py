@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 from relay_d.utils import user_settings as us
-from helpers import image_sample, joint_sample, make_recorder
+from helpers import image_sample
 
 
 @pytest.fixture
@@ -51,17 +51,22 @@ def test_session_folder_name_follows_the_setting(recorder_cls, settings):
     assert len(name) == 19 + len("_Recording") and name.endswith("_Recording")
 
 
-def test_compression_setting_reaches_the_hdf5_datasets(recorder_cls, settings, tmp_path):
+def test_compression_setting_reaches_the_hdf5_datasets(settings, tmp_path):
+    from relay_d.acquisition.qt_app.ui.record.h5_stream_writer import StreamingH5Writer
+
+    def camera_compression(name):
+        with h5py.File(tmp_path / f"{name}.h5", "w") as f:
+            writer = StreamingH5Writer(f, "d", max_queue_bytes=1024**2)  # reads the setting when the demo starts
+            writer.enqueue("cam", image_sample())
+            assert writer.finish()[0]
+            return f["data/d/cam/images"].compression
+
     settings({"hdf5_compression": "lzf"})
-    rec = make_recorder(recorder_cls, tmp_path, [1, 2], {"cam": [image_sample(), image_sample()], "arm": [joint_sample()] * 2})
-    assert rec._save_recorded_data() is True
-    assert rec.h5_file["data/d/cam/images"].compression == "lzf"
-    rec.h5_file.close()
+    assert camera_compression("lzf") == "lzf"
     settings({"hdf5_compression": "none", "hdf5_compression_level": 9})
-    rec2 = make_recorder(recorder_cls, tmp_path / "..", [1, 2], {"cam": [image_sample(), image_sample()]})
-    rec2.h5_file = h5py.File(tmp_path / "plain.h5", "w")
-    assert rec2._save_recorded_data() is True
-    assert rec2.h5_file["data/d/cam/images"].compression is None
+    assert camera_compression("plain") is None
+    settings({"hdf5_compression": "gzip", "hdf5_compression_level": 4})
+    assert camera_compression("gzip") == "gzip"
 
 
 # ------------------------------------------------------------------ logger, options, converter

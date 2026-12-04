@@ -36,7 +36,7 @@ from relay_d.utils.numerics import (
     stream_entry,
 )
 from relay_d.utils.qos import subscription_qos
-from relay_d.utils.ros_media_codec import decode_image, decode_organized_pointcloud
+from relay_d.utils.ros_media_codec import decode_image, decode_organized_pointcloud, resize_image
 from relay_d.utils.tf_topic import get_or_create_tf_buffer
 
 
@@ -46,10 +46,15 @@ from relay_d.utils.tf_topic import get_or_create_tf_buffer
 
 class _JointStateView:
     """A JointState reduced to the configured joint_names, so attrgetter("position")(view) yields
-    only those joints. Same order and zero-fill as the recorder (numerics.select_joints)."""
+    only those joints. Same order and zero-fill as the recorder (numerics.select_joints); with ``ordered``, in the
+    order of ``joint_names`` instead (obs_config ``joint_order``: the recorded order, whatever the message's)."""
 
-    def __init__(self, msg, joint_names: List[str]):
+    def __init__(self, msg, joint_names: List[str], ordered: bool = False):
         self.name, self.position, self.velocity, self.effort = select_joints(msg, set(joint_names))
+        if ordered:
+            idx = [self.name.index(n) for n in joint_names]
+            self.name, self.position, self.velocity, self.effort = (
+                [arr[i] for i in idx] for arr in (self.name, self.position, self.velocity, self.effort))
 
 
 # Extractor tuple (input_name, payload, is_slice, math_op): see numerics.parse_spec
@@ -106,17 +111,25 @@ class ObsBuilder(Node):
         # Classify inputs
         self._tf_inputs: set                      = set()
         self._joint_filters: Dict[str, List[str]] = {}
+        self._joint_orders: Dict[str, List[str]] = {}  # written by the conversion: the recorded order
         for name, spec in self._input_cfg.items():
             if "parent_frame" in spec and "child_frame" in spec:
                 self._tf_inputs.add(name)
             if "joint_names" in spec:
                 self._joint_filters[name] = spec["joint_names"]
+            if spec.get("joint_order"):
+                self._joint_orders[name] = list(spec["joint_order"])
+            elif "joint_names" in spec:
+                self.get_logger().info(
+                    f"Input '{name}': no joint_order in obs_config (converted before Relay-D recorded it): the joints "
+                    "are read in the order the driver sends them. Re-convert the dataset to pin the recorded order.")
 
         # Build per-obs extractor lists
         self._extractors:      Dict[str, List[_Entry]]          = {}
         self._rotation_format: Dict[str, Optional[str]]         = {}
         self._obs_input_names: Dict[str, set]                   = {}
         self._passthrough_obs: Dict[str, str]                   = {}  # obs_name -> input_name
+        self._passthrough_resize: Dict[str, Tuple[int, int]]    = {}  # obs_name -> (width, height) of its images
         self._used_inputs: Optional[set] = None  # None = all; set by use_only()
         self._build_extractors()
         # Inputs whose live messages must be decoded (Image/organized
@@ -184,6 +197,12 @@ class ObsBuilder(Node):
                         f"configured input. Check config.input in obs_config.yaml."
                     )
                 self._passthrough_obs[obs_name] = input_name
+                size = stream_def.get("resize")
+                if size is not None:  # the dataset's cameras were resized when converting: the same here
+                    if (not isinstance(size, (list, tuple)) or len(size) != 2
+                            or not all(isinstance(v, int) and v > 0 for v in size)):
+                        raise ValueError(f"obs '{obs_name}': resize {size!r} must be [width, height] in pixels")
+                    self._passthrough_resize[obs_name] = (int(size[0]), int(size[1]))
                 continue
 
             if isinstance(stream_def, list):
@@ -367,7 +386,9 @@ class ObsBuilder(Node):
         # Capture timestamp before any wrapping (e.g. _JointStateView) hides the original message's header.
         # Only a header stamp takes part in the sync check, as when recording: the node's clock next to
         # robot-clock stamps (sim time, bag replay) would hold every observation that mixes the two.
-        ts = stamp_to_sec(msg.header.stamp) if hasattr(msg, "header") else None
+        # A stamp of 0 is unset (a driver that does not fill it), not a time: left out of the sync check, as when
+        # recording (compared with real stamps it read as decades out of sync, and the obs was never produced).
+        ts = (stamp_to_sec(msg.header.stamp) or None) if hasattr(msg, "header") else None
 
         if input_name in self._passthrough_sources:
             if not self._validate_passthrough_msg(input_name, msg):
@@ -379,7 +400,8 @@ class ObsBuilder(Node):
                 self._arrival[input_name] = time.monotonic()
             return
 
-        jnames = self._joint_filters.get(input_name)
+        order = getattr(self, "_joint_orders", {}).get(input_name)
+        jnames = order or self._joint_filters.get(input_name)
         if jnames is not None:
             msg_names = list(msg.name)
             missing = [n for n in jnames if n not in msg_names]
@@ -397,7 +419,7 @@ class ObsBuilder(Node):
                         f"  Update 'joint_names' in obs_config.yaml to match exactly."
                     )
                 return
-            msg = _JointStateView(msg, jnames)
+            msg = _JointStateView(msg, jnames, ordered=order is not None)
         with self._lock:
             self._latest_inputs[input_name] = msg
             if ts is not None:
@@ -498,6 +520,7 @@ class ObsBuilder(Node):
         # Passthrough obs (camera/organized-pointcloud): decode lazily once per unique message
         # here rather than on every incoming callback on the rclpy spin thread.
         cache = getattr(self, "_decoded_passthrough_cache", None)
+        resize = getattr(self, "_passthrough_resize", {})
         for obs_name, input_name in self._passthrough_obs.items():
             if not inputs_in_sync({input_name}, ts_snapshot, self._sync_threshold):
                 self._warn_desync(obs_name, {input_name}, ts_snapshot)
@@ -508,16 +531,20 @@ class ObsBuilder(Node):
             if isinstance(raw, np.ndarray):
                 arr = raw
             else:
-                cached = cache.get(input_name) if cache is not None else None
+                size = resize.get(obs_name) if isinstance(raw, Image) else None  # a point cloud is never resized
+                key = obs_name if size else input_name  # a resized image is its obs's own
+                cached = cache.get(key) if cache is not None else None
                 if cached is not None and cached[0] is raw:
                     arr = cached[1]
                 else:
                     arr = self._decode_passthrough(input_name, raw)
                     if arr is None:
                         continue
+                    if size:
+                        arr = resize_image(arr, size, self._input_cfg[input_name].get("modality") == "depth")
                     arr.setflags(write=False)
                     if cache is not None:
-                        cache[input_name] = (raw, arr)
+                        cache[key] = (raw, arr)
             new_vals[obs_name] = arr
 
         if new_vals:

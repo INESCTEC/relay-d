@@ -12,6 +12,8 @@ split fractions, the LeRobot task text, ...) live in an optional
         task: "lift the box"
         robot_type: iiwa
         state_streams: [eef_translation, robot_joint_pos]
+      images:
+        size: [320, 180]   # width, height: every camera resized when converting (and live, at inference)
 
 Every key not set here takes its default. Removed keys (here or in the
 acquisition config) are refused with what to do instead. No Qt or ROS needed.
@@ -61,6 +63,17 @@ REMOVED_OPTIONS = {
 }
 
 
+def image_size_problem(size) -> Optional[str]:
+    """Why ``size`` is not a usable [width, height] (None if it is, or is unset). Even sides: LeRobot's video
+    encoder crops odd ones, and inference would then see one pixel more than training."""
+    if size is None:
+        return None
+    if (not isinstance(size, (list, tuple)) or len(size) != 2
+            or not all(isinstance(v, int) and not isinstance(v, bool) and v > 0 and v % 2 == 0 for v in size)):
+        return f"{size!r}: give [width, height], two even positive integers, e.g. [320, 180]"
+    return None
+
+
 def removed_key_errors(acq_config: Optional[Dict]) -> List[str]:
     """One error per removed key still in the acquisition config's ``config`` section."""
     return [f"'{k}' was removed: {why}." for k, why in REMOVED_ACQUISITION_KEYS.items() if k in (acq_config or {})]
@@ -99,9 +112,11 @@ class PostprocessOptions:
         problems = [f"'robomimic.{k}' was removed: {why}." for k, why in REMOVED_OPTIONS.items() if k in robomimic]
         if "test_frac" in (robomimic.get("splits") or {}):
             problems.append(f"'robomimic.splits.test_frac' was removed: {_TEST_SPLIT}.")
+        if "images" in section and image_size_problem((section["images"] or {}).get("size")):
+            problems.append(f"'postprocess.images.size': {image_size_problem(section['images'].get('size'))}")
         if problems:
             return None, problems
-        known = {"robomimic", "lerobot"}
+        known = {"robomimic", "lerobot", "images"}
         warnings = [
             f"warning: unknown format section 'postprocess.{k}' (known: {sorted(known)})"
             for k in section
@@ -137,6 +152,16 @@ class PostprocessOptions:
         if isinstance(file_splits, dict):
             out.update({k: file_splits[k] for k in out if k in file_splits})
         return out
+
+    def image_size(self) -> Optional[Tuple[int, int]]:
+        """(width, height) every camera is resized to, or None: the recorded size."""
+        size = self._section("images").get("size")
+        return (int(size[0]), int(size[1])) if size else None
+
+    def with_image_size(self, size: Optional[Tuple[int, int]]) -> "PostprocessOptions":
+        """These options with ``images.size`` replaced (relay-d-convert --image-size)."""
+        data = {**self._data, "images": {**self._section("images"), "size": list(size) if size else None}}
+        return PostprocessOptions(data, self.source)
 
     def lerobot(self) -> Dict[str, Any]:
         """LeRobot options: ``task``, ``robot_type``, ``state_streams``."""
