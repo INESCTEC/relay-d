@@ -139,7 +139,9 @@ class RobomimicPolicyRunner:
                 raise KeyError(
                     f"[RobomimicPolicyRunner] Missing obs key '{k}'. Expected: {self.obs_keys}"
                 )
-            frame[k] = ObsUtils.process_obs(obs_dict[k].astype(np.float32, copy=False), obs_key=k)
+            # A copy: the worker passes views of shared memory rewritten every step, and the frame-stack history keeps
+            # this array (astype(copy=False) kept the view: every history entry was the current frame).
+            frame[k] = ObsUtils.process_obs(np.array(obs_dict[k], dtype=np.float32), obs_key=k)
 
         if self._obs_horizon <= 1:
             stacked = frame

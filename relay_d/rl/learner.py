@@ -12,6 +12,7 @@ import glob
 import os
 import sys
 import time
+from typing import Dict
 
 import numpy as np
 
@@ -29,6 +30,11 @@ def _batch(offline, online, size, rng):
         a, b = _sample(offline, half, rng), _sample(online, size - half, rng)
         return {k: np.concatenate([a[k], b[k]]) for k in a}
     return _sample(online if len(online["state"]) else offline, size, rng)
+
+
+def _widths(t: Dict[str, np.ndarray]):
+    """(state width, action width) of some transitions: files that differ cannot be trained together."""
+    return t["state"].shape[1:], t["action"].shape[1:]
 
 
 def main(argv=None):
@@ -94,17 +100,21 @@ def main(argv=None):
     while True:
         found = sorted(set(glob.glob(os.path.join(args.online, "*.h5"))) - set(seen) - skipped) if args.online else []
         new = []
+        ref = offline if len(offline["state"]) else online
+        widths = _widths(ref) if len(ref["state"]) else None  # every file must fit them: they are trained together
         for f in found:
             try:
                 file_keys = state_keys_of([f])
                 if keys is not None and file_keys != keys:
                     raise BufferError(f"its state {file_keys} is not the demos' {keys}")
-                transitions([f], args.max_delta)
-            except (BufferError, OSError, KeyError) as e:  # a bad file must not stop the learning: report, skip it
+                file_widths = _widths(transitions([f], args.max_delta))
+                if widths is not None and file_widths != widths:
+                    raise BufferError(f"its (state, action) widths {file_widths} are not the others' {widths}")
+            except (BufferError, OSError, KeyError, ValueError) as e:  # a bad file must not stop the learning
                 print(f"Skipped episode file {f}: {e}", flush=True)
                 skipped.add(f)
                 continue
-            keys = keys or file_keys
+            keys, widths = keys or file_keys, widths or file_widths
             new.append(f)
         if new:
             seen += new

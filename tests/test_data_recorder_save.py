@@ -4,19 +4,18 @@ import os
 import sys
 import types
 
-import h5py
 import numpy as np
 import pytest
-from helpers import image_sample, joint_sample, make_recorder
+from helpers import joint_sample, make_recorder
 
 
 def test_leading_none_samples_are_padded_not_dropped(recorder_cls, tmp_path):
     rec = make_recorder(
-        recorder_cls, tmp_path, [1, 2, 3, 4], {"cam": [None, None, image_sample(), image_sample()], "arm": [joint_sample()] * 4}
+        recorder_cls, tmp_path, [1, 2, 3, 4], {"late": [None, None, joint_sample(), joint_sample()], "arm": [joint_sample()] * 4}
     )
     assert rec._save_recorded_data() is True
     demo = rec.h5_file["data/d"]
-    assert demo["cam/images"].shape == (4, 2, 2, 3)  # same length as timestamps
+    assert demo["late/joint_positions"].shape == (4, 1)  # same length as timestamps
     assert demo["arm/joint_positions"].shape == (4, 1)
     assert "joint_velocities" not in demo["arm"]  # all-empty series are not written
 
@@ -42,18 +41,6 @@ def test_buffer_accounting_counts_every_array_of_a_sample(recorder_cls):
     assert module._sample_nbytes(image) == 300
     assert module._sample_nbytes(cloud) == 64 * 1024 * 3 * 4  # was 0: scans never reached max_buffer_mb
     assert module._sample_nbytes({"type": "pose", "position": [0.0, 0.0, 0.0]}) == 0
-
-
-def test_stacked_write_matches_np_stack_with_one_chunk_per_frame(recorder_cls, tmp_path, monkeypatch):
-    module = sys.modules[recorder_cls.__module__]
-    frames = [np.full((4, 5, 3), i, np.uint8) for i in range(6)]
-    with h5py.File(tmp_path / "s.h5", "w") as f:
-        ds = module._write_stacked(f, "images", frames)  # default setting: gzip
-        assert ds.compression == "gzip" and ds.chunks == (1, 4, 5, 3)
-        assert np.array_equal(ds[:], np.stack(frames))
-        monkeypatch.setattr(module.user_settings, "h5_compression", lambda: {})
-        plain = module._write_stacked(f, "plain", frames)
-        assert plain.compression is None and plain.chunks is None and np.array_equal(plain[:], np.stack(frames))
 
 
 def test_changing_the_recordings_folder_starts_a_new_session_folder(recorder_cls, tmp_path):

@@ -604,8 +604,10 @@ class ActionDispatcher:
             else float(user_settings.get("infer_max_obs_age_s") or 1.0)
         )
         missing = [j for j in cfg["joint_names"] if j is not None and j not in positions]
-        if not positions or missing or time.monotonic() - stamp > max_age:
-            why = f"no {missing} in" if positions and missing else "no fresh"
+        # A NaN position would read as a null joint name (not limited): no command against an unknown position.
+        bad = [j for j in cfg["joint_names"] if j is not None and j in positions and not np.isfinite(positions[j])]
+        if not positions or missing or bad or time.monotonic() - stamp > max_age:
+            why = (f"no {missing} in" if positions and missing else f"non-finite {bad} in" if bad else "no fresh")
             logger.error(f"[ActionDispatcher] '{name}': {why} {topic} (max_step / hold need the measured position): "
                          f"not sending.")
             return None

@@ -92,8 +92,9 @@ def test_streaming_writer_handles_mid_demo_image_shape_change(tmp_path):
         assert ok is True and err is None
 
     with h5py.File(path, "r") as f:
-        assert f["data/d/cam/images"].shape == (1, 4, 4, 3)
-        assert f["data/d/cam/image_1"].shape == (6, 6, 3)
+        assert f["data/d/cam/images"].shape == (2, 4, 4, 3)  # one row per sample: the odd frame holds the last one
+        assert np.all(f["data/d/cam/images"][1] == 1)
+        assert f["data/d/cam/image_1"].shape == (6, 6, 3)  # the odd frame itself is kept too
 
 
 def test_streaming_writer_reports_write_errors(tmp_path):

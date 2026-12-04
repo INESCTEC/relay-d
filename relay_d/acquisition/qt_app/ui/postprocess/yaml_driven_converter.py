@@ -1389,6 +1389,7 @@ class YAMLDrivenConverter:
         Returns (cache, keys_with_no_data_anywhere_in_the_batch).
         """
         cache: Dict[str, Tuple[Tuple[int, ...], Any]] = {}
+        excluded: Dict[str, Tuple[Tuple[int, ...], Any]] = {}  # from demos the outcome choice leaves out: a fallback
         remaining = set(required_keys)
         if not remaining:
             return cache, remaining
@@ -1404,13 +1405,24 @@ class YAMLDrivenConverter:
                         if not remaining:
                             break
                         demo_data = f["data"][demo_name]
+                        # A demo left out (e.g. a failure at another camera resolution) must not decide the shape
+                        # every converted demo is checked against.
+                        left_out = self._excluded_by_outcome(demo_data) is not None
                         for key in list(remaining):
+                            if left_out and key in excluded:
+                                continue
                             ds = self._resolve_dataset_for_key(demo_data, key, engine)
                             if ds is not None:
-                                cache[key] = (tuple(ds.shape[1:]), ds.dtype)
-                                remaining.discard(key)
+                                if left_out:
+                                    excluded[key] = (tuple(ds.shape[1:]), ds.dtype)
+                                else:
+                                    cache[key] = (tuple(ds.shape[1:]), ds.dtype)
+                                    remaining.discard(key)
             except Exception as e:
                 logger.warning(f"Prescan: could not open {file_path}: {e}")
                 continue
 
+        for key in [k for k in remaining if k in excluded]:  # only left-out demos have it: as before
+            cache[key] = excluded[key]
+            remaining.discard(key)
         return cache, remaining

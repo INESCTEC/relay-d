@@ -16,6 +16,7 @@ Exit codes: 0 success, 1 conversion failed, 2 bad arguments / unusable config or
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import sys
 from typing import List, Optional
@@ -160,6 +161,16 @@ def main(argv: Optional[List[str]] = None) -> int:
             if yaml.safe_load(f) != parser.yaml_data:
                 return _fail(f"{dest_dir} already holds the files of a dataset converted with another config "
                              f"(acquisition_config.yaml, action_dispatcher/): use another output folder", EXIT_USAGE)
+    existing = os.path.join(dest_dir, "action_dispatcher", "obs_config.yaml")
+    if os.path.isfile(existing):  # the same config, but another image size: obs_config's `resize` would change
+        with open(existing) as f:
+            wanted = json.loads(json.dumps(parser.get_obs_config(converter.options.image_size())))  # tuples -> lists
+            have = yaml.safe_load(f) or {}
+            for spec in (have.get("config", {}).get("input") or {}).values():
+                spec.pop("joint_order", None)  # read from the recordings: known only after converting
+            if have != wanted:
+                return _fail(f"{dest_dir} already holds a dataset converted with another image size or observation "
+                             f"layout (action_dispatcher/obs_config.yaml): use another output folder", EXIT_USAGE)
 
     print(f"Converting {len(inputs)} file(s) to {args.format} -> {output}")
     if args.format == "lerobot":

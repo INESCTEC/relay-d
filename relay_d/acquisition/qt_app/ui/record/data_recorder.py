@@ -31,23 +31,6 @@ def _sample_nbytes(sample: dict) -> int:
     return sum(v.nbytes for v in sample.values() if isinstance(v, np.ndarray))
 
 
-def _write_stacked(group, name: str, frames: list):
-    """Write equally shaped arrays as one (N, ...) dataset, frame by frame.
-
-    np.stack would build a second full copy first (a full 4 GB buffer would need 8 GB at Stop).
-    With compression each frame is its own chunk, so writing a frame never recompresses its neighbours.
-    """
-    first = frames[0]
-    options = user_settings.h5_compression()
-    dataset = group.create_dataset(
-        name, shape=(len(frames), *first.shape), dtype=first.dtype,
-        chunks=(1, *first.shape) if options else None, **options,
-    )
-    for i, frame in enumerate(frames):
-        dataset[i] = frame
-    return dataset
-
-
 class DataRecorder(Node):
     def __init__(self, yaml_parser):
         super().__init__("data_recorder")
@@ -90,6 +73,7 @@ class DataRecorder(Node):
         self._last_msgs = {}  # per input: (message of the last tick, its stamp key, ticks it has been repeated)
         self._strict_drops = 0  # ticks skipped by sync_mode: strict
         self._partial_files = []  # half-written demos set aside by a failed save
+        self._stalled_writers = []  # writers whose thread was still stuck in the disk at Stop (their file stays open)
         self._modalities = {}
 
         self.topic_subscribers = None
@@ -122,6 +106,15 @@ class DataRecorder(Node):
                         )
                         return False
 
+                for writer in self._stalled_writers:
+                    if not writer.is_alive:
+                        writer.close_file()
+                self._stalled_writers = [w for w in self._stalled_writers if w.is_alive]
+                if self._stalled_writers:
+                    logger.error("Cannot start: an earlier demo's disk write is still stuck (see the log). "
+                                 "Wait for the disk, or restart the app.")
+                    return False
+
                 self.topic_subscribers = topic_subscribers
                 self.recording_frequency = None  # only the loaded config sets it: no config, no recording
 
@@ -129,7 +122,6 @@ class DataRecorder(Node):
                     "demo_name": demo_name,
                     "start_time": time.time(),
                     "recording_frequency": self.recording_frequency,
-                    "containers": {},
                     "yaml_config": self.yaml_parser.get_current_config_path()
                     if self.yaml_parser.is_loaded()
                     else None,
@@ -216,10 +208,10 @@ class DataRecorder(Node):
                 except Exception:
                     pass
                 self._stream_writer = None
-            if not writer_alive:
-                self._discard_h5_file()
-            else:
+            if writer_alive:
                 self.h5_file = None
+            elif self.h5_file is not None:  # only the file this Start opened: never another demo's set-aside .partial
+                self._discard_h5_file()
             logger.error(f"Failed to start recording: {e}")
             return False
 
@@ -398,6 +390,9 @@ class DataRecorder(Node):
                         same = msg_data is last_msg or (stamp is not None and stamp == last_stamp)
                         repeats = repeats + 1 if msg_data is not None and same else 0
                         self._last_msgs[container_id] = (msg_data, stamp, repeats)
+                        if (processed_data and container_id in self._streamed_containers
+                                and not is_streamable_sample(processed_data)):
+                            processed_data = None  # e.g. one unorganized cloud: held below, the stream stays aligned
                         if processed_data:
                             self._last_valid_raw[container_id] = processed_data
                             data_processed += 1
@@ -517,6 +512,8 @@ class DataRecorder(Node):
                 if self._stream_writer is not None:
                     stream_ok, streamed_cids, stream_err = self._stream_writer.finish()
                     writer_still_alive = self._stream_writer.is_alive
+                    if writer_still_alive:
+                        self._stalled_writers.append(self._stream_writer)
                     streamed_counts = {
                         cid: self._stream_writer.frame_count(cid) for cid in streamed_cids
                     }
@@ -567,8 +564,9 @@ class DataRecorder(Node):
                     return False
 
                 has_streamed = bool(self._streamed_containers)
-                # Only keep _unsaved=True for retry_save() when every container's samples still live in memory.
-                self._unsaved = not has_streamed
+                # retry_save() can save the samples in memory again, next to the frames already streamed into the
+                # .partial file; not after a stream failure (frames are missing) or with a writer still in the disk.
+                self._unsaved = stream_ok and not writer_still_alive
                 if writer_still_alive:
                     # Never write to or close self.h5_file while the background writer thread is still
                     # inside libhdf5 — concurrent HDF5 handle access can segfault.
@@ -634,8 +632,19 @@ class DataRecorder(Node):
 
     def retry_save(self):
         """Save the samples left in memory by a failed stop_recording(). True on success."""
+        own = self._partial_path() if self.h5_file_path else None  # the failed demo's set-aside file
         try:
-            self._create_h5_file(self.recording_metadata["demo_name"], mode="w")  # replaces its own partial file
+            demo = self.recording_metadata["demo_name"]
+            if self._streamed_containers:  # the cameras' frames are only in the .partial file: keep them
+                if not (self.h5_file_path and os.path.exists(self._partial_path())):
+                    raise FileNotFoundError(f"{self._partial_path()} (the streamed frames) is gone")
+                self.h5_file = h5py.File(self._partial_path(), "a", libver="latest")
+                group = self.h5_file.get(f"data/{demo}")
+                for name in list(group or []):  # what the failed save wrote: written again below
+                    if name not in self._streamed_containers:
+                        del group[name]
+            else:
+                self._create_h5_file(demo, mode="w")  # replaces its own partial file
             saved = self._save_recorded_data()
             self.h5_file.close()  # saved only once closed
             if saved:
@@ -654,12 +663,12 @@ class DataRecorder(Node):
             return False
         self._unsaved = False
         self.retried_file = self.h5_file_path  # the caller adds it to its session list
-        for path in self._partial_files:  # the full demo is saved now
+        if own and os.path.exists(own):  # the demo is saved whole now (usually it was renamed to the .h5 already)
             try:
-                os.remove(path)
+                os.remove(own)
             except OSError:
                 pass
-        self._partial_files = []
+        self._partial_files = [p for p in self._partial_files if p != own]  # other demos' set-aside files stay
         return True
 
     def _partial_path(self):
@@ -847,7 +856,7 @@ class DataRecorder(Node):
             return True
 
         except Exception as e:
-            logger.error(f"Error saving recorded data: {e}")
+            logger.exception(f"Error saving recorded data: {e}")
             return False
 
     def _save_joint_series(self, group, dataset_name, series):
@@ -873,33 +882,8 @@ class DataRecorder(Node):
     def _save_data_type_to_h5_safe(self, group, data_type, data_list):
         try:
             if data_type == "image":
-                images = []
-                for item in data_list:
-                    if "data" in item and item["data"] is not None:
-                        img_data = item["data"]
-                        if isinstance(img_data, np.ndarray):
-                            images.append(img_data)
-
-                if images:
-                    first_shape = images[0].shape
-                    first_dtype = images[0].dtype
-
-                    consistent_shape = all(
-                        img.shape == first_shape and img.dtype == first_dtype
-                        for img in images
-                    )
-
-                    if consistent_shape:
-                        _write_stacked(group, "images", images)
-                    else:
-                        logger.warning(
-                            "Images have inconsistent shapes, saving individually"
-                        )
-                        for i, img in enumerate(images):
-                            group.create_dataset(
-                                f"image_{i}", data=img, **user_settings.h5_compression()
-                            )
-
+                # Decoded frames (arrays) never get here: they are streamed to the file while recording
+                # (StreamingH5Writer). Only an input whose frames could not be decoded: its attributes.
                 if data_list:
                     first_item = data_list[0]
                     group.attrs["image_width"] = first_item.get("width", 0)
@@ -970,24 +954,8 @@ class DataRecorder(Node):
                     group.attrs["fields"] = json.dumps(first_item.get("fields", []))
                     group.attrs["organized"] = bool(first_item.get("organized", False))
 
-                    if first_item.get("organized"):
-                        frames = [
-                            item["points"] for item in data_list
-                            if isinstance(item.get("points"), np.ndarray)
-                            and item["points"].ndim == 3
-                        ]
-                        consistent = (
-                            bool(frames)
-                            and all(f.shape == frames[0].shape for f in frames)
-                        )
-                        if consistent:
-                            _write_stacked(group, "points", frames)
-                        else:
-                            logger.warning(
-                                "Organized point cloud frames have inconsistent "
-                                "shapes; per-frame points not saved."
-                            )
-                    else:
+                    # Organized clouds (scans) are streamed to the file while recording (StreamingH5Writer).
+                    if not first_item.get("organized"):
                         logger.warning(
                             "Point cloud is not an organized 'scan' raster; "
                             "Robomimic training data requires a fixed shape, so "
@@ -1040,7 +1008,7 @@ class DataRecorder(Node):
 
         except Exception as e:
             # Propagate: _save_recorded_data reports the save as failed and the samples stay in memory.
-            logger.error(f"Error saving data type {data_type}: {e}")
+            logger.exception(f"Error saving data type {data_type}: {e}")
             raise
 
     def _save_metadata_to_h5(self, group):

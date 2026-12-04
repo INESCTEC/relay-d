@@ -19,6 +19,7 @@ from typing import Dict, Optional, Set, Tuple
 
 import h5py
 import numpy as np
+from h5py._objects import phil  # h5py's global lock: its low-level calls (write_direct_chunk) do not take it
 
 from relay_d.utils import user_settings
 from relay_d.utils.coloring_logger import logger
@@ -119,6 +120,13 @@ class StreamingH5Writer:
     def is_alive(self) -> bool:
         return self._thread.is_alive()
 
+    def close_file(self) -> None:
+        """Close the file of a writer left stalled at Stop, once its thread has finished (the disk came back)."""
+        try:
+            self._h5_file.close()
+        except Exception as e:
+            logger.error(f"Could not close the stalled demo file: {e}")
+
     def frame_count(self, container_id: str) -> int:
         return self._counts.get(container_id, 0)
 
@@ -179,11 +187,11 @@ class StreamingH5Writer:
                     stall_deadline = time.monotonic() + eff_stall
 
         if self._thread.is_alive():
+            # The frames still queued are dropped: the demo is incomplete, so this is an error even if the thread exits.
+            self._error = self._error or TimeoutError(
+                f"StreamingH5Writer stalled / did not finish draining within {timeout:.1f}s: queued frames dropped")
             self._abort_flag = True
             self._thread.join(timeout=0.5)
-        if self._thread.is_alive():
-            err = TimeoutError(f"StreamingH5Writer stalled / did not finish draining within {timeout:.1f}s")
-            self._error = self._error or err
         return self._error is None, set(self._streamed_containers), self._error
 
     # ------------------------------------------------------------------
@@ -252,6 +260,17 @@ class StreamingH5Writer:
         self._states[container_id] = state
         return state
 
+    @staticmethod
+    def _hold_last(state: _ContainerStreamState, repeat: int) -> None:
+        """A frame that does not fit the dataset: repeat the last one that did, so the dataset keeps one row per
+        sample (left unwritten, the rows would read back as zeros: black frames)."""
+        start = state.count
+        state.dataset.resize(start + repeat, axis=0)
+        last = state.dataset[start - 1]  # the dataset was created from a matching first frame: start >= 1
+        for idx in range(start, start + repeat):
+            state.dataset[idx] = last
+        state.count = start + repeat
+
     def _write_item(self, container_id: str, sample: dict, repeat: int, packed=None) -> None:
         arr = _sample_array(sample)
         state = self._states.get(container_id)
@@ -264,8 +283,9 @@ class StreamingH5Writer:
             state.dataset.resize(new_len, axis=0)
             if packed is not None and state.dataset.compression == "gzip" and not state.dataset.shuffle:
                 chunk = packed.result()  # compressed once, stored for every repeat of the frame
-                for idx in range(start, new_len):
-                    state.dataset.id.write_direct_chunk((idx,) + (0,) * arr.ndim, chunk)
+                with phil:  # the GUI thread may use h5py meanwhile (Review, labels): unlocked, HDF5's state breaks
+                    for idx in range(start, new_len):
+                        state.dataset.id.write_direct_chunk((idx,) + (0,) * arr.ndim, chunk)
             else:
                 for idx in range(start, new_len):
                     state.dataset[idx] = arr
@@ -282,15 +302,15 @@ class StreamingH5Writer:
             options = self._options
             for offset in range(repeat):
                 state.group.create_dataset(f"image_{state.count + offset}", data=arr, **options)
-            state.count += repeat
+            self._hold_last(state, repeat)
         else:
             if not state.inconsistent_warned:
                 state.inconsistent_warned = True
                 logger.warning(
                     f"'{container_id}': organized point cloud shape changed mid-demo "
-                    f"(expected {state.shape}, got {arr.shape}); skipping mismatched frames."
+                    f"(expected {state.shape}, got {arr.shape}); holding the last matching frame instead."
                 )
-            state.count += repeat
+            self._hold_last(state, repeat)
 
         self._writes_since_flush += repeat
         if self._writes_since_flush >= self._flush_every:

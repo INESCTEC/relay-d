@@ -26,7 +26,8 @@ def state_keys(obs_keys: Iterable[str], sample: Dict[str, np.ndarray], per_step:
     ``per_step``: ``sample`` holds one step (live); else whole demos (N, ...) from a dataset."""
     keys = []
     for k in obs_keys:
-        a = np.asarray(sample[k])
+        a = sample[k]  # dtype / ndim only: np.asarray on a dataset would read a whole camera stream
+        a = a if hasattr(a, "dtype") and hasattr(a, "ndim") else np.asarray(a)
         if a.dtype.kind == "f" and a.ndim == (1 if per_step else 2):
             keys.append(k)
     return sorted(keys)
