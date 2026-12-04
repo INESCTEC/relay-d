@@ -58,6 +58,9 @@ def main(argv=None):
     from relay_d.rl.sac import SAC, save_actor
 
     torch.set_num_threads(max(1, args.threads))
+    if args.device.startswith("cuda") and not torch.cuda.is_available():  # the default on a machine without a GPU
+        print(f"--device {args.device}: CUDA is not available here, learning on the CPU", flush=True)
+        args.device = "cpu"
 
     rng = np.random.default_rng(0)
     offline = transitions(args.offline, args.max_delta)

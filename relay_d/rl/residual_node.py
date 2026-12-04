@@ -114,7 +114,8 @@ def main(argv=None):
     p.add_argument("--max-delta", type=float, required=True, help="largest correction per action column")
     p.add_argument("--log-dir", required=True, help="where the episodes' step logs go")
     p.add_argument("--rl-python", default=None, help="Python with torch for the actor (default: the rl environment)")
-    p.add_argument("--device", default="cpu")
+    p.add_argument("--device", default=None, help="the base policy's torch device (default: the infer_device setting, "
+                   "as lfd-inference-node: cuda; on the CPU a camera policy can miss the control rate)")
     p.add_argument("--exit-with-parent", action="store_true")
     args = p.parse_args(argv)
     session = ResidualSession(actor_dir=args.actor_dir, max_delta=args.max_delta, log_dir=args.log_dir,
