@@ -266,9 +266,25 @@ relay-d-convert --config acquisition_config.yaml --format robomimic --input reco
   - No ROS or display is needed.
   - Next to the dataset: the configs used and **`action_dispatcher/`** (`obs_config.yaml`, an
     `action_config.yaml` template, `inference_script.py`), which inference needs.
-- **Format options:** the train / validation split and the LeRobot task, robot type and video settings come from
-  `postprocess_config.yaml` (`--options`, or one next to the config; template in
-  `relay_d/acquisition/qt_app/ui/config/templates/`).
+- **Format options:** the train / validation split, the LeRobot task, robot type and state streams, and the image
+  size come from `postprocess_config.yaml` (`--options`, or one next to the config; template in
+  `relay_d/acquisition/qt_app/ui/config/templates/`). Every key, for reference:
+
+  ```yaml
+  # postprocess_config.yaml: next to acquisition_config.yaml, or --options. Every key is optional.
+  # It only changes the conversion, never the recording: change it and convert again, no new demos.
+  postprocess:
+    robomimic:
+      splits:
+        train_frac: 0.8        # mask/train
+        val_frac: 0.2          # mask/valid (any rest also trains)
+    lerobot:
+      task: "pick the part and place it in the box"      # default: dataset_name
+      robot_type: ur5                                    # written to meta/info.json
+      state_streams: [robot_joint_pos, eef_translation]  # observation.state, in this order (default: all numeric streams)
+    images:
+      size: [320, 180]         # width, height (even), every camera; also written to obs_config.yaml (resize:)
+  ```
 - **Smaller images: `--image-size 320x180`** (or `images: {size: [320, 180]}` in `postprocess_config.yaml`):
   - every camera (colour and depth) is resized when converting; policies use ~84–256 px, so 720p / 1080p only costs
     disk and GPU memory;
