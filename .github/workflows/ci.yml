@@ -22,7 +22,7 @@ jobs:
     name: Build & install check
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -45,7 +45,7 @@ jobs:
     name: Tests (ROS-free)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -65,7 +65,7 @@ jobs:
     runs-on: ubuntu-latest
     container: ros:jazzy
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       # Qt and OpenCV from apt, built against the system numpy that ROS uses; pip adds only what apt lacks.
       - name: Install test dependencies
@@ -84,7 +84,7 @@ jobs:
     name: Lint (non-blocking)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Set up Python
         uses: actions/setup-python@v5
