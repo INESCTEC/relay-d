@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] — 2026-12-04
+
 ### Upgrade notes (read first)
 - **robomimic policies no longer normalize observations (`train.hdf5_normalize_obs: false`, robomimic's own default).** With it on,
   robomimic normalizes per element: each camera pixel was divided by its own standard deviation (floor 0.001), so a pixel that barely

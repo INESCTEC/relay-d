@@ -13,10 +13,10 @@ authors:
   - given-names: Artur
     family-names: Cordeiro
     affiliation: INESC TEC
-version: 0.1.0
-date-released: "2026-08-10"
-repository-code: "https://github.com/pascd/Relay-D"
-url: "https://github.com/pascd/Relay-D"
+version: 0.2.0
+date-released: "2026-12-04"
+repository-code: "https://github.com/INESCTEC/relay-d"
+url: "https://github.com/INESCTEC/relay-d"
 license: GPL-3.0-or-later
 keywords:
   - robotics

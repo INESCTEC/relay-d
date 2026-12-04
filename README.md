@@ -100,7 +100,7 @@ Keep dependencies up to date to avoid security vulnerabilities and compatibility
 **Quick install** (Ubuntu 24.04 with [ROS 2 Jazzy](https://docs.ros.org/en/jazzy/Installation/Ubuntu-Install-Debs.html) already installed):
 
 ```bash
-git clone git@github.com:pascd/Relay-D.git && cd Relay-D
+git clone git@github.com:INESCTEC/relay-d.git && cd relay-d
 ./scripts/install.sh            # --no-lerobot / --no-robomimic to skip a training environment
 ```
 
@@ -120,8 +120,8 @@ sudo apt install python3-pip python3-numpy python3-yaml python3-opencv python3-p
 
 # 2. Clone
 cd ~/ros2_ws/src
-git clone git@github.com:pascd/Relay-D.git
-cd Relay-D
+git clone git@github.com:INESCTEC/relay-d.git
+cd relay-d
 
 # 3. Install (system Python: what apt lacks, then relay_d without letting pip replace the apt packages)
 pip install --user --break-system-packages h5py "pyarrow<21" av "pyqtgraph>=0.13.7"
