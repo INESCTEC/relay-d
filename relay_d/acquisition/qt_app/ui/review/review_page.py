@@ -119,6 +119,18 @@ def numeric_fields(samples):
     return out
 
 
+def to_display_8bit(img: np.ndarray) -> np.ndarray:
+    """A depth / 16-bit frame scaled to 0..255 for display: nearest valid value dark, farthest bright, no reading
+    (0, NaN, inf) black. Its bytes given to Qt as they are showed coloured noise."""
+    img = np.nan_to_num(img.astype(np.float32), nan=0.0, posinf=0.0, neginf=0.0)
+    valid = img > 0
+    if not valid.any():
+        return np.zeros(img.shape, np.uint8)
+    lo, hi = float(img[valid].min()), float(img[valid].max())
+    scaled = (img - lo) * (205.0 / (hi - lo)) + 50.0 if hi > lo else np.full(img.shape, 128.0, np.float32)
+    return np.where(valid, scaled, 0.0).astype(np.uint8)
+
+
 class _FrameView(QLabel):
     """A camera frame that fills its box, keeps its aspect ratio, and rescales with the window."""
 
@@ -770,6 +782,10 @@ class ReviewPage:
                     cv_image = cv2.imdecode(np_arr, cv2.IMREAD_COLOR)
                 else:
                     cv_image = dataset[i]
+                    if cv_image.dtype != np.uint8:  # depth (16UC1 mm, 32FC1 m), 16-bit colour: Qt shows 8-bit only
+                        cv_image = to_display_8bit(cv_image)
+                    if cv_image.ndim == 3 and cv_image.shape[2] == 1:
+                        cv_image = cv_image[:, :, 0]
                     if cv_image.ndim == 2:
                         cv_image = cv2.cvtColor(cv_image, cv2.COLOR_GRAY2BGR)
                 if cv_image is not None:

@@ -140,6 +140,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - The conversion writes each JointState input's recorded joint order to `obs_config.yaml` (`joint_order`). Inference
     reads the live joints in that order, so a driver that publishes them in another order no longer permutes the policy's
     state. **Re-convert to get it**: older `obs_config.yaml` files keep the message order, with an info line at start.
+- **Review shows depth frames:** 16UC1 / 32FC1 (and 16-bit colour) frames are scaled to 8-bit for display; their raw bytes
+  showed as coloured noise.
 - **Recording:**
   - A camera slower than `recording_frequency` no longer fills the recording buffer: its held frame is compressed
     once and counted once (a 5 Hz camera recorded at 30 Hz filled it 6x too fast).

@@ -3,6 +3,7 @@
 from types import SimpleNamespace
 
 import h5py
+import numpy as np
 import pytest
 
 pytest.importorskip("PyQt5")
@@ -141,3 +142,27 @@ def test_the_demo_being_recorded_cannot_be_deleted_from_review(make_page, tmp_pa
     monkeypatch.setattr(rp.CustomMessageBox, "error", lambda msg, *a, **k: errors.append(msg))
     page.delete_selected_demo()
     assert live.exists() and errors  # refused, and the user is told
+
+
+@pytest.mark.parametrize("frame", [np.full((4, 4), 1.5, np.float32), np.full((4, 4), 1500, np.uint16),
+                                   np.full((4, 4, 1), 1500, np.uint16)])
+def test_a_depth_frame_is_shown_grey_not_as_coloured_noise(make_page, tmp_path, frame):
+    """Its float32 / uint16 bytes went to Qt as RGB888: a uniform 1.5 m frame showed (0,0,192) / (63,0,0) pixels."""
+    with h5py.File(tmp_path / "d.h5", "w") as f:
+        g = f.create_group("data/demo_0")
+        g.create_dataset("timestamps", data=np.arange(2, dtype=np.int64))
+        g.create_group("depth_cam").create_dataset("images", data=np.stack([frame, frame]))
+    page = make_page(tmp_path)
+    shown = []
+    page._display_cv_frame = lambda img, view: shown.append(img)
+    page.load_demo(str(tmp_path / "d.h5"))
+    page._show_frame(0)
+    assert shown and shown[-1].dtype == np.uint8 and shown[-1].ndim == 3
+    assert (shown[-1] == shown[-1][0, 0]).all() and len(set(shown[-1][0, 0].tolist())) == 1  # one grey everywhere
+
+
+def test_depth_display_scales_valid_values_and_blanks_missing_ones():
+    d = np.array([[0.5, 1.0], [np.nan, 0.0]], np.float32)
+    out = rp.to_display_8bit(d)
+    assert out.dtype == np.uint8 and out[0, 0] < out[0, 1] and out[1, 0] == 0 and out[1, 1] == 0
+    assert rp.to_display_8bit(np.zeros((2, 2), np.uint16)).max() == 0
