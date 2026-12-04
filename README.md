@@ -278,13 +278,15 @@ relay-d-convert --config acquisition_config.yaml --format robomimic --input reco
       splits:
         train_frac: 0.8        # mask/train
         val_frac: 0.2          # mask/valid (any rest also trains)
-    lerobot:
+    lerobot:                   # no split: every episode trains (lerobot-train has no validation loss; evaluate on the robot, 5.7)
       task: "pick the part and place it in the box"      # default: dataset_name
       robot_type: ur5                                    # written to meta/info.json
       state_streams: [robot_joint_pos, eef_translation]  # observation.state, in this order (default: all numeric streams)
     images:
       size: [320, 180]         # width, height (even), every camera; also written to obs_config.yaml (resize:)
   ```
+
+  LeRobot video quality (CRF, preset, keyframe interval) is in **Settings → Post-process**, for every conversion.
 - **Smaller images: `--image-size 320x180`** (or `images: {size: [320, 180]}` in `postprocess_config.yaml`):
   - every camera (colour and depth) is resized when converting; policies use ~84–256 px, so 720p / 1080p only costs
     disk and GPU memory;
