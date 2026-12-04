@@ -312,6 +312,9 @@ class YAMLDrivenConverter:
         # input it reads. Only keys with an EXPLICIT modality are present here —
         # plain rgb (the common case) is instead detected from the real recorded dtype (uint8).
         self._modality_map: Dict[str, str] = {}
+        # Per-batch: JointState input -> joint order of its recorded streams (the group attr `joint_names`), for
+        # obs_config's `joint_order`: inference then reads the joints in this order, whatever order the driver sends.
+        self.joint_order: Dict[str, List[str]] = {}
 
     # ------------------------------------------------------------------
     # Public API
@@ -389,6 +392,7 @@ class YAMLDrivenConverter:
             logger.error(self.last_error)
             return None
         self._excluded_keys = set(unresolved)
+        self.joint_order = self._recorded_joint_orders(sorted_files)
         for key in sorted(unresolved):
             logger.error(
                 f"Observation '{key}' has no recorded data anywhere in this batch "
@@ -1374,6 +1378,33 @@ class YAMLDrivenConverter:
         if not path:
             return None
         return engine._get_nested_data(demo_data, path)
+
+    def _recorded_joint_orders(self, input_files: List[str]) -> Dict[str, List[str]]:
+        """Each JointState input's recorded joint order (first converted demo that has it; attrs only)."""
+        inputs = set(self.data_config.get("input") or {})
+        orders: Dict[str, List[str]] = {}
+        for file_path in input_files:
+            if not file_path.endswith(".h5"):
+                continue
+            try:
+                with h5py.File(file_path, "r") as f:
+                    for demo_name in self._find_demo_groups(f):
+                        demo_data = f["data"][demo_name]
+                        if self._excluded_by_outcome(demo_data) is not None:
+                            continue
+                        for name in inputs & set(demo_data):
+                            raw = demo_data[name].attrs.get("joint_names")
+                            if raw is None:
+                                continue
+                            order = json.loads(raw)
+                            if name not in orders:
+                                orders[name] = order
+                            elif order != orders[name]:
+                                logger.warning(f"'{name}': joint order {order} in {file_path}::{demo_name} differs "
+                                               f"from {orders[name]}; inference will use the first one")
+            except Exception as e:
+                logger.warning(f"Joint order: could not read {file_path}: {e}")
+        return orders
 
     def _prescan_shapes(
         self,

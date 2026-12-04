@@ -129,6 +129,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The app logo is a small PNG (11 KB instead of 3.9 MB), so `resources_rc.py` shrinks by about 250k lines; duplicate icon entries are removed from `resources.qrc`.
 
 ### Fixed
+- **Inference safety:**
+  - A refused action chunk (no fresh measured position for `max_step`, a non-finite chunk) no longer lets the other
+    outputs (the gripper) play the rest of that chunk on their own.
+  - A stop cut off by Ctrl+C / SIGTERM is finished by the next `send_stop` (run()'s finally, close()): every entry gets
+    its stop.
+  - An RPC to the policy worker cut off before its reply closes the worker, so the next call fails and no longer reads
+    the previous reply, which made every action one step late.
+  - An action whose predict took longer than the stale limit (`infer_max_obs_age_s`) is not sent: the stop is sent.
+  - The conversion writes each JointState input's recorded joint order to `obs_config.yaml` (`joint_order`). Inference
+    reads the live joints in that order, so a driver that publishes them in another order no longer permutes the policy's
+    state. **Re-convert to get it**: older `obs_config.yaml` files keep the message order, with an info line at start.
 - **The Run tab's STOP and Ctrl+C now send the safe stop:** STOP sent SIGINT, and rclpy's SIGINT handler shut ROS down
   before the node could publish its stop / hold (`publisher's context is invalid`), so the robot kept its last command.
   STOP now sends SIGTERM; the node handles SIGTERM and SIGINT alike (`signals_run_the_safe_stop`), and an

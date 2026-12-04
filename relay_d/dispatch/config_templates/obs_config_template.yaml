@@ -53,6 +53,9 @@ config:
   #   - Message type is AUTO-DISCOVERED from the ROS2 topic graph (no msg_type needed).
   #   - If the topic isn't advertised yet, the node retries every 1 s automatically.
   #   - joint_names (optional): filter and order JointState joints.
+  #   - joint_order (written by the conversion): the joint order of the recorded
+  #     data. The live joints are read in this order, whatever order the driver
+  #     publishes them in; without it, in the message's order (as recorded).
   #
   # TF inputs: identified by presence of "parent_frame" + "child_frame".
   #   - Polled at 50 Hz via tf2_ros.Buffer.

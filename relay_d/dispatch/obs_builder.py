@@ -46,10 +46,15 @@ from relay_d.utils.tf_topic import get_or_create_tf_buffer
 
 class _JointStateView:
     """A JointState reduced to the configured joint_names, so attrgetter("position")(view) yields
-    only those joints. Same order and zero-fill as the recorder (numerics.select_joints)."""
+    only those joints. Same order and zero-fill as the recorder (numerics.select_joints); with ``ordered``, in the
+    order of ``joint_names`` instead (obs_config ``joint_order``: the recorded order, whatever the message's)."""
 
-    def __init__(self, msg, joint_names: List[str]):
+    def __init__(self, msg, joint_names: List[str], ordered: bool = False):
         self.name, self.position, self.velocity, self.effort = select_joints(msg, set(joint_names))
+        if ordered:
+            idx = [self.name.index(n) for n in joint_names]
+            self.name, self.position, self.velocity, self.effort = (
+                [arr[i] for i in idx] for arr in (self.name, self.position, self.velocity, self.effort))
 
 
 # Extractor tuple (input_name, payload, is_slice, math_op): see numerics.parse_spec
@@ -106,11 +111,18 @@ class ObsBuilder(Node):
         # Classify inputs
         self._tf_inputs: set                      = set()
         self._joint_filters: Dict[str, List[str]] = {}
+        self._joint_orders: Dict[str, List[str]] = {}  # written by the conversion: the recorded order
         for name, spec in self._input_cfg.items():
             if "parent_frame" in spec and "child_frame" in spec:
                 self._tf_inputs.add(name)
             if "joint_names" in spec:
                 self._joint_filters[name] = spec["joint_names"]
+            if spec.get("joint_order"):
+                self._joint_orders[name] = list(spec["joint_order"])
+            elif "joint_names" in spec:
+                self.get_logger().info(
+                    f"Input '{name}': no joint_order in obs_config (converted before Relay-D recorded it): the joints "
+                    "are read in the order the driver sends them. Re-convert the dataset to pin the recorded order.")
 
         # Build per-obs extractor lists
         self._extractors:      Dict[str, List[_Entry]]          = {}
@@ -386,7 +398,8 @@ class ObsBuilder(Node):
                 self._arrival[input_name] = time.monotonic()
             return
 
-        jnames = self._joint_filters.get(input_name)
+        order = getattr(self, "_joint_orders", {}).get(input_name)
+        jnames = order or self._joint_filters.get(input_name)
         if jnames is not None:
             msg_names = list(msg.name)
             missing = [n for n in jnames if n not in msg_names]
@@ -404,7 +417,7 @@ class ObsBuilder(Node):
                         f"  Update 'joint_names' in obs_config.yaml to match exactly."
                     )
                 return
-            msg = _JointStateView(msg, jnames)
+            msg = _JointStateView(msg, jnames, ordered=order is not None)
         with self._lock:
             self._latest_inputs[input_name] = msg
             if ts is not None:

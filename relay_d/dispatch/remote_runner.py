@@ -208,6 +208,17 @@ class SubprocessPolicyRunner:
             raise RuntimeError(f"[SubprocessPolicyRunner] Failed sending '{req.get('cmd')}' to worker: {exc}") from exc
 
         deadline = (time.monotonic() + timeout) if (timeout is not None and timeout > 0) else None
+        try:
+            return self._wait_reply(req, timeout, deadline)
+        except BaseException:
+            # Cut off before the reply was read (Ctrl+C, an error): the reply would be read by the next call as its
+            # own, every action one step late from then on. Close: the next call fails instead.
+            if not self._closed and not getattr(self, "_reply_read", False):
+                self.close()
+            raise
+
+    def _wait_reply(self, req: dict, timeout: Optional[float], deadline: Optional[float]) -> Tuple[dict, bytes]:
+        self._reply_read = False
         # Poll readability alongside proc.poll() so a crashing or wedged worker surfaces promptly
         # and InferenceSession can trigger send_stop().
         while True:
@@ -224,6 +235,7 @@ class SubprocessPolicyRunner:
             ready, _, _ = select.select([self._conn], [], [], wait)
             if ready:
                 frame = recv_frame(self._conn)
+                self._reply_read = frame is not None  # in step with the worker, even for an error reply
                 if frame is None:
                     code = self._proc.poll() if self._proc is not None else None
                     raise RuntimeError(

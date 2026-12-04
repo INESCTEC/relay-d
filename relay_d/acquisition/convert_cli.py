@@ -182,7 +182,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     # The configs used and action_dispatcher/, like the GUI: next to the .h5, above the LeRobot folder.
     try:
-        write_dataset_files(dest_dir, parser, options.source, converter.options.image_size())
+        write_dataset_files(dest_dir, parser, options.source, converter.options.image_size(), converter.joint_order)
     except Exception as e:
         print(f"warning: the dataset was converted, but some extra files (config copies / action_dispatcher files) "
               f"could not be written: {str(e) or type(e).__name__}", file=sys.stderr)

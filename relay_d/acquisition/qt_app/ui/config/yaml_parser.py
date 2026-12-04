@@ -315,7 +315,7 @@ class YamlParser:
             return {}
         return output_bridge_map(self.yaml_data.get("config") or {})
 
-    def get_obs_config(self, image_size=None):
+    def get_obs_config(self, image_size=None, joint_order=None):
         # Bridge-map entries (camera/organized-pointcloud obs, e.g.
         # `agentview_image: camera_rgb/images`) become passthrough obs in
         # obs_config.yaml. The recorded group is always the input name, so the
@@ -327,8 +327,12 @@ class YamlParser:
             key: {"source": path.split("/")[0], **resize()}
             for key, path in self.get_output_bridge_map().items()
         }
+        inputs = self.get_input_data_raw()
+        if joint_order:  # {input: recorded joint order}: ObsBuilder reads the live joints in that order
+            inputs = {name: ({**spec, "joint_order": list(joint_order[name])} if name in joint_order else spec)
+                      for name, spec in inputs.items()}
         obs_config = {
-            "input": self.get_input_data_raw(),
+            "input": inputs,
             "observations": {**self.get_streams(), **bridge_obs},
         }
         # Omitting `sync` disables the timestamp-gap check (see obs_config_template.yaml),

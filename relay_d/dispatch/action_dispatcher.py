@@ -503,10 +503,20 @@ class ActionDispatcher:
             if self._stopped:
                 return
             self._stopped = True
-            goals, self._goals = self._goals, []
+            pending, self._goals = self._goals, []
             self._last_sent.clear()  # the cancelled goals must be sent again when inference resumes
-        for name, goal_handle in goals:
-            self._cancel_goal(name, goal_handle)
+        try:
+            while pending:
+                self._cancel_goal(*pending[0])
+                pending.pop(0)
+            self._send_stop_values()
+        except BaseException:  # e.g. Ctrl+C / SIGTERM mid-stop: the next call (run()'s finally, close()) finishes it
+            with self._goals_lock:
+                self._goals = pending + self._goals
+                self._stopped = False  # unfinished: the next send_stop does it all again
+            raise
+
+    def _send_stop_values(self) -> None:
         for name, cfg in self._action_configs.items():
             if cfg.get("trajectory"):
                 self._hold(name, cfg)
@@ -529,15 +539,15 @@ class ActionDispatcher:
     def has_trajectories(self) -> bool:
         return any(cfg.get("trajectory") for cfg in self._action_configs.values())
 
-    def dispatch_trajectory(self, chunk: np.ndarray) -> None:
+    def dispatch_trajectory(self, chunk: np.ndarray) -> bool:
         """Send a chunk of actions (n steps x action size) to the trajectory entries: one JointTrajectory each, its
         points ``period`` apart, starting now. Every point is clamped to ``limits`` and to +- max_step from the
-        previous one (the first from the measured position)."""
+        previous one (the first from the measured position). False if it was refused (a stop was sent instead)."""
         chunk = np.atleast_2d(np.asarray(chunk, dtype=np.float64))
         if not np.isfinite(chunk).all():
             logger.error("[ActionDispatcher] Non-finite action chunk, not dispatching.")
             self.send_stop()
-            return
+            return False
         compiled_limits = getattr(self, "_compiled_limits", None)
         outputs = []
         for name, cfg in self._action_configs.items():
@@ -554,12 +564,13 @@ class ActionDispatcher:
                 rows = self._step_limited(name, cfg, rows)
                 if rows is None:
                     self.send_stop()
-                    return
+                    return False
             outputs.append((name, cfg, rows))
         with self._goals_lock:
             self._stopped = False
         for name, cfg, rows in outputs:
             self._publish_trajectory(name, cfg, rows)
+        return True
 
     # -------------------------------------------------------------------------
     # Private

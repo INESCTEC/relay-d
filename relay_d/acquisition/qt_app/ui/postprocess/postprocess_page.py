@@ -671,7 +671,7 @@ class PostProcessPage(QWidget):
             if not conv.convert_multiple_files(fmt, files, combined_output_path):
                 return False, None
             try:  # keep the configs used next to the dataset, plus the dispatcher files
-                write_dataset_files(output_dir, parser, conv.options.source, conv.options.image_size())
+                write_dataset_files(output_dir, parser, conv.options.source, conv.options.image_size(), conv.joint_order)
             except Exception as e:
                 logger.error(f"Failed to write the config copies / action_dispatcher files: {e}")
                 return True, str(e) or type(e).__name__
