@@ -159,3 +159,16 @@ def test_the_learner_device_defaults_to_the_infer_device_setting(qapp, settings_
     assert device_shown() == "cuda"  # was cpu: the learner competed with the robot's loop for the CPU
     user_settings.save({"infer_device": "cpu"})
     assert device_shown() == "cpu"
+
+
+def test_a_second_learner_on_the_same_folder_is_refused(page, tmp_path, monkeypatch):
+    # e.g. the one rl_session.py started: two learners would overwrite each other's actor versions
+    run = tmp_path / "rl" / "training_runs" / "learner_1"
+    run.mkdir(parents=True)
+    (run / "run.json").write_text(json.dumps({"name": run.name, "format": "learner", "command": "x",
+                                              "started": time.time()}))
+    monkeypatch.setattr(launcher, "start_job", lambda *a, **k: pytest.fail("nothing must start"))
+    page.load_task(str(_task(tmp_path)))
+    page.start()
+    _settle(page)
+    assert page.boxes[-1][0] == "error" and "already runs" in page.boxes[-1][1][0]

@@ -179,6 +179,12 @@ class StreamBuilder:
             prepared_cache[input_name] = result
         return result
 
+    def value(self, stream_name: str, all_data: dict):
+        """One stream's row from ``all_data`` (input name -> latest message), nothing buffered: None without data.
+        KeyError for a stream the config does not build."""
+        return evaluate_entries(self._stream_extractors[stream_name],
+                                lambda n: self._input(stream_name, n, all_data))
+
     def evaluate(self, all_data: dict):
         # Every row first, appended after: an error half way must not leave earlier streams one row ahead for good.
         # Cache prepared TF/joint messages per tick so multi-spec streams compute enriched_tf / _filter_joints once.

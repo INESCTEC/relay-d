@@ -29,6 +29,9 @@ It needs: a trained policy (tutorial 6), its demos prepared (tutorial 8.2), and 
    episode: {max_seconds: 20, start_joints: [1.75, -1.78, -0.10, -1.54, -1.57, -0.11]}
    safety: {max_tcp_force_n: 35, workspace_min: [-0.70, -0.40, 0.02], workspace_max: [-0.30, 0.40, 0.40]}
    ```
+   Or let Relay-D write it from the training dataset and the checkpoint (start pose, time limit, `episode.end`,
+   `residual`; it runs step 6 too): `relay-d-rl task --dataset datasets/screwdriver_lerobot/<dataset folder>
+   --checkpoint <pretrained_model> --output task.yaml`. Review it; comment out `residual:` for steps 5–6.
 5. **Episodes with δ = 0 first** (robot side, below): ~10 episodes to check the reset to the start pose, the labels
    (S / F), the timeout and the safety stops. RL → Report on `episodes/` shows them.
 6. **The demos as learner data:**
@@ -43,7 +46,8 @@ It needs: a trained policy (tutorial 6), its demos prepared (tutorial 8.2), and 
    ```
 8. **RL → Choose task.yaml...** → the line under it shows `max_delta auto, folder .../rl, 1 offline file(s)`.
    *Device* `cuda` (the default) → **Start Learner**. The run appears as *running*; its log shows the pre-training, then
-   "actor 1".
+   "actor 1". Only one learner per `residual.folder`: Start refuses while one runs (e.g. the one a robot session
+   started), and the robot session reuses yours.
 9. **Episodes with the residual** (robot side, the same command as step 5): each uses the newest actor; every 5th
    is an evaluation (no exploration). Correct with a takeover (T) when it is about to fail: it learns from that too.
 10. **Watch:** RL → Report on `episodes/` → the success rate; compare the evaluation episodes over time. The learner
@@ -54,6 +58,7 @@ It needs: a trained policy (tutorial 6), its demos prepared (tutorial 8.2), and 
 
 ```bash
 relay-d-rl env --status
+relay-d-rl task --dataset datasets/screwdriver_robomimic/screwdriver.h5 --checkpoint <pretrained_model> --output task.yaml
 relay-d-rl prepare --dataset datasets/screwdriver_robomimic/screwdriver.h5 --checkpoint <pretrained_model> --device cuda
 relay-d-rl learn --task task.yaml --device cuda                    # terminal 3: the learner
 ros2 run data_collection_bringup rl_session.py --task task.yaml --output episodes/   # terminal 2: the episodes

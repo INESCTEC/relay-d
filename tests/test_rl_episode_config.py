@@ -252,3 +252,102 @@ def test_max_delta_round_trips_through_the_command_line():
 
     assert parse_max_delta("0.02") == [0.02]
     assert parse_max_delta(max_delta_arg([0.0245, 4.56])) == [0.0245, 4.56]
+
+
+def test_the_end_rule_is_read_and_checked(task_dir):
+    end = {"stream": "robot_gripper_pos", "rises_above": 180, "falls_below": 150}
+    rule = load_task(_task(task_dir, episode__end=end)).end
+    assert (rule.stream, rule.rises_above, rule.falls_below, rule.for_s) == ("robot_gripper_pos", 180, 150, 1.0)
+    assert load_task(_task(task_dir)).end is None
+    for bad, message in (({**end, "falls_below": 200}, "never end"), ({**end, "stream": ""}, "stream"),
+                         ({**end, "hold": 1}, "unknown key"), ({**end, "for_s": -1}, ">= 0")):
+        with pytest.raises(TaskConfigError, match=message):
+            load_task(_task(task_dir, episode__end=bad))
+
+
+def _converted(folder, starts, grippers, rate=10):
+    """A robomimic dataset as relay-d-convert leaves it: the .h5 plus its acquisition and obs configs next to it."""
+    import h5py
+    import numpy as np
+
+    (folder / "action_dispatcher").mkdir(parents=True)
+    (folder / "acquisition_config.yaml").write_text(yaml.safe_dump({"config": {"recording_frequency": rate}}))
+    (folder / "action_dispatcher" / "obs_config.yaml").write_text(yaml.safe_dump({"config": {
+        "input": {"joint_states": {"topic": "/joint_states", "joint_names": ["a", "b", "c"],
+                                   "joint_order": ["c", "b", "a"]}, "grip": {"topic": "/g"}},
+        "observations": {"robot_gripper_pos": ["grip.data"], "robot_joint_pos": ["joint_states.position[:]"],
+                         "cam": {"source": "image"}}}}))
+    with h5py.File(folder / "ds.h5", "w") as f:
+        for i, (start, grip) in enumerate(zip(starts, grippers, strict=True)):
+            n = len(grip)
+            g = f.create_group(f"data/demo_{i}")
+            g["obs/robot_joint_pos"] = np.tile(np.asarray(start, np.float32), (n, 1))
+            g["obs/robot_gripper_pos"] = np.asarray(grip, np.float32)[:, None]
+            g["actions"] = np.random.default_rng(i).random((n, 4)).astype(np.float32)
+            g["rewards"], g["dones"] = np.zeros(n), np.zeros(n)
+    _prepare_file(folder / "ds.prepare.h5", [np.random.default_rng(0).random((5, 4))])
+    (folder / "model.pth").write_bytes(b"x")
+    return folder / "ds.h5"
+
+
+def test_relay_d_rl_task_writes_a_task_from_the_demos(tmp_path):
+    from relay_d.rl import task_init
+    from relay_d.rl.prepare import PrepareError
+
+    # recorded order c, b, a; robot order a, b, c. Demos of 30 and 42 steps at 10 Hz; the gripper closes then opens
+    ds = _converted(tmp_path / "data", starts=[[3.0, 2.0, 1.0], [3.2, 2.2, 1.2], [2.8, 1.8, 0.8]],
+                    grippers=[[0] * 10 + [220] * 10 + [40] * 10, [5] * 10 + [230] * 22 + [100] * 10, [0, 200, 0]])
+    out = task_init.make_task(str(ds), str(tmp_path / "data" / "model.pth"), task="ram",
+                              prepared=str(tmp_path / "data" / "ds.prepare.h5"), progress=lambda m: None)
+    task = load_task(out)
+    assert task.start_joints == [1.0, 2.0, 3.0]  # median start, put in the robot's order
+    assert task.max_seconds == 10  # 2 x 4.2 s, rounded up to 5 s
+    # every demo went above 200 and ended at most at 100: the midpoint
+    assert (task.end.stream, task.end.rises_above, task.end.falls_below) == ("robot_gripper_pos", 150, 150)
+    assert task.residual.offline == [str(tmp_path / "data" / "ds.prepare.h5")] and len(task.residual.max_delta) == 4
+    assert task.acquisition_config == str(tmp_path / "data" / "acquisition_config.yaml")
+    with pytest.raises(PrepareError, match="already exists"):
+        task_init.make_task(str(ds), str(tmp_path / "data" / "model.pth"), prepared=str(tmp_path / "data" / "ds.prepare.h5"))
+
+
+def test_no_end_rule_when_no_stream_rises_and_falls_in_every_demo():
+    import numpy as np
+
+    from relay_d.rl.task_init import end_rule
+
+    assert end_rule({"g": [np.array([0, 220, 40.0]), np.array([0, 220, 230.0])]}) is None  # one demo ends closed
+    assert end_rule({"g": [np.array([0, 220, 40.0])], "f": [np.array([0, 1, 0.8])]})["stream"] == "g"  # widest gap for its range
+
+
+def test_a_live_stream_value_comes_from_the_latest_messages():
+    from types import SimpleNamespace
+
+    from relay_d.acquisition.qt_app.utils.stream_builder import StreamBuilder
+
+    parser = SimpleNamespace(yaml_data={"config": {"input": {"grip": {"topic": "/g"}}}},
+                             get_input_data=lambda: [{"name": "grip", "topic": "/g"}],
+                             get_streams=lambda: {"robot_gripper_pos": ["grip.data"]})
+    builder = StreamBuilder(parser)
+    assert builder.value("robot_gripper_pos", {"grip": SimpleNamespace(data=221.0)}) == [221.0]
+    assert builder.value("robot_gripper_pos", {}) is None  # no message yet
+    with pytest.raises(KeyError):
+        builder.value("robot_joint_pos", {})
+
+
+def test_the_app_api_gives_a_streams_newest_value_while_recording():
+    from types import SimpleNamespace
+
+    pytest.importorskip("rclpy")
+    from relay_d.acquisition.api import AppAPI
+
+    api = AppAPI.__new__(AppAPI)  # no ROS: only the parser and the subscribers' latest messages
+    api._yaml_parser = SimpleNamespace(yaml_data={"config": {"input": {"grip": {"topic": "/g"}}}},
+                                       get_input_data=lambda: [{"name": "grip", "topic": "/g"}],
+                                       get_streams=lambda: {"robot_gripper_pos": ["grip.data"]})
+    latest = {}
+    api._topic_subscribers = SimpleNamespace(get_content=lambda: dict(latest))
+    assert api.stream_value("robot_gripper_pos") is None
+    latest["grip"] = SimpleNamespace(data=40.0)
+    assert api.stream_value("robot_gripper_pos") == [40.0]
+    latest["grip"] = SimpleNamespace(data="not a number")  # unreadable: None, never an exception in the session
+    assert api.stream_value("robot_gripper_pos") is None

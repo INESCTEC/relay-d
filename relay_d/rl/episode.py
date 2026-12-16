@@ -21,6 +21,30 @@ from typing import Callable, Dict, List, Optional, Tuple
 from relay_d.acquisition.outcomes import FAILURE, SUCCESS
 
 
+class EndDetector:
+    """task.yaml episode.end: the episode looks finished once the stream went above ``rises_above`` (e.g. a grasp),
+    then stayed below ``falls_below`` for ``for_s`` (let go). update() gets every new value; reset() per episode."""
+
+    def __init__(self, rule):
+        self.rule = rule
+        self.reset()
+
+    def reset(self) -> None:
+        self.armed, self._since = False, None
+
+    def update(self, t: float, value: Optional[float]) -> bool:
+        if value is None:
+            return False
+        if value > self.rule.rises_above:
+            self.armed, self._since = True, None
+        elif self.armed and value < self.rule.falls_below:
+            self._since = t if self._since is None else self._since
+            return t - self._since >= self.rule.for_s
+        else:
+            self._since = None
+        return False
+
+
 class Phase(Enum):
     IDLE = "idle"
     HOMING = "homing"

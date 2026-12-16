@@ -102,6 +102,17 @@ class AppAPI:
         self.start_spinning()
         return True
 
+    def stream_value(self, name: str):
+        """The newest row of output stream ``name`` (config.output.streams) from the latest messages, or None (no
+        message yet, or one it cannot read). KeyError if the config has no such stream. Inputs are subscribed while
+        recording."""
+        if getattr(self, "_live_streams", None) is None:
+            self._live_streams = StreamBuilder(self._yaml_parser)
+        try:
+            return self._live_streams.value(name, self._topic_subscribers.get_content() or {})
+        except (AttributeError, TypeError, IndexError, ValueError, ZeroDivisionError):
+            return None
+
     def start_spinning(self):
         self._topic_subscribers.start_spinning()
 

@@ -9,6 +9,11 @@
     episode:
       max_seconds: 20                                  # then it ends as a timeout (stopped, not terminal)
       start_joints: [1.75, -1.78, -0.10, -1.54, -1.57, -0.11]   # each episode starts here (robot's joint order)
+      end:                                             # optional: when the episode looks finished (the arm stops and
+        stream: robot_gripper_pos                      #   the session asks / proposes the label): this one-value
+        rises_above: 180                               #   stream of the acquisition config went above rises_above,
+        falls_below: 180                               #   then stayed below falls_below for for_s seconds
+        for_s: 1.0                                     #   (relay-d-rl task derives it from the demos)
     safety:                                            # handed to the robot's executor; 0 / absent = off
       max_tcp_force_n: 35
       workspace_min: [-0.70, -0.40, 0.02]              # both or neither
@@ -32,6 +37,7 @@
 arm moves, not be ignored.
 """
 
+import math
 import os
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
@@ -60,6 +66,14 @@ class Residual:
 
 
 @dataclass(frozen=True)
+class EndRule:
+    stream: str  # an output stream of the acquisition config, one value
+    rises_above: float
+    falls_below: float
+    for_s: float = 1.0
+
+
+@dataclass(frozen=True)
 class TaskConfig:
     path: str
     task: str
@@ -75,6 +89,7 @@ class TaskConfig:
     residual: Optional[Residual] = None
     success_model: Optional[str] = None  # reward.success_model: the classifier file
     auto_label: Optional[float] = None  # reward.auto_label: None = the operator confirms every proposal
+    end: Optional[EndRule] = None  # episode.end: None = episodes end by key / timeout / safety stop only
     reserved: Dict[str, Any] = field(default_factory=dict)
 
     def executor_parameters(self) -> Dict[str, Any]:
@@ -201,7 +216,7 @@ def load_task(path: str, check_files: bool = True) -> TaskConfig:
     if not isinstance(safety, dict):
         _fail(path, "safety", "not a mapping")
     for name, section, known in (("base_policy", policy, {"checkpoint", "obs_config"}),
-                                 ("episode", episode, {"max_seconds", "start_joints"}),
+                                 ("episode", episode, {"max_seconds", "start_joints", "end"}),
                                  ("safety", safety, {"max_tcp_force_n", "workspace_min", "workspace_max"})):
         if extra := sorted(set(section) - known):
             _fail(path, name, f"unknown key(s) {', '.join(extra)} (known: {', '.join(sorted(known))})")
@@ -234,6 +249,17 @@ def load_task(path: str, check_files: bool = True) -> TaskConfig:
             auto_label = _number(path, reward["auto_label"], "reward.auto_label", 0.5, strict=True)
             if auto_label > 1:
                 _fail(path, "reward.auto_label", f"is a probability: (0.5, 1], not {auto_label}")
+    end = None
+    if episode.get("end") is not None:
+        e = _section(path, episode, "end")
+        if extra := sorted(set(e) - {"stream", "rises_above", "falls_below", "for_s"}):
+            _fail(path, "episode.end", f"unknown key(s) {', '.join(extra)} (known: falls_below, for_s, rises_above, stream)")
+        rises = _number(path, e.get("rises_above"), "episode.end.rises_above", -math.inf)
+        falls = _number(path, e.get("falls_below"), "episode.end.falls_below", -math.inf)
+        if falls > rises:
+            _fail(path, "episode.end", f"falls_below {falls} above rises_above {rises}: it would never end")
+        end = EndRule(_text(path, e.get("stream"), "episode.end.stream"), rises, falls,
+                      _number(path, e.get("for_s", 1.0), "episode.end.for_s"))
     if ("workspace_min" in safety) != ("workspace_max" in safety):
         _fail(path, "safety", "workspace_min and workspace_max: both or neither")
     lo = _numbers(path, safety["workspace_min"], "safety.workspace_min", 3) if "workspace_min" in safety else None
@@ -254,6 +280,6 @@ def load_task(path: str, check_files: bool = True) -> TaskConfig:
         workspace_min=lo,
         workspace_max=hi,
         residual=residual,
-        success_model=success_model, auto_label=auto_label,
+        success_model=success_model, auto_label=auto_label, end=end,
         reserved={k: data[k] for k in RESERVED if k in data},
     )

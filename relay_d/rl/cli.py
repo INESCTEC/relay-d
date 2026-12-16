@@ -6,6 +6,7 @@
   relay-d-rl success-train attempts/ --camera image_oak_rgb --output success.npz   # label episodes from the camera
   relay-d-rl env [--status]                             # build / check the rl environment (torch, for the actor)
   relay-d-rl learn --task task.yaml                     # start the residual learner (a run: relay-d-train --list)
+  relay-d-rl task --dataset ds.h5 --checkpoint model.pth   # write task.yaml from the dataset and its demos
 
 Filtered behaviour cloning needs no command of its own: relay-d-convert --outcomes success, then relay-d-train.
 Exit codes: 0 done, 1 refused (the reason is printed), 2 usage error.
@@ -50,6 +51,14 @@ def build_parser() -> argparse.ArgumentParser:
     learn.add_argument("--pretrain", type=int, default=1000, help="updates on the demos before actor version 1")
     learn.add_argument("--utd", type=int, default=4, help="updates per new episode step")
     learn.add_argument("--terminal", action="store_true", help="show it in a terminal window")
+    t = sub.add_parser("task", help="write a task.yaml from a converted dataset, its demos and the policy trained on it")
+    t.add_argument("--dataset", required=True, help="dataset written by relay-d-convert: robomimic .h5 or LeRobot folder")
+    t.add_argument("--checkpoint", required=True, help="robomimic .pth or LeRobot pretrained_model folder")
+    t.add_argument("--output", help="default: task.yaml next to the dataset")
+    t.add_argument("--task", help="task name (default: the dataset's name)")
+    t.add_argument("--instruction", help="default: the task name")
+    t.add_argument("--prepared", help="an existing prepare file to use (default: <dataset>.prepare.h5, made if missing)")
+    t.add_argument("--device", default=None, choices=["cpu", "cuda"], help="torch device for prepare")
     e = sub.add_parser("env", help="build (or update) the rl environment: torch for the residual actor / learner")
     e.add_argument("--status", action="store_true", help="only say whether it is ready, and which Python runs RL")
     return ap
@@ -90,6 +99,11 @@ def start_learner(task_path: str, device: Optional[str] = None, pretrain: int = 
     task = load_task(task_path)
     if task.residual is None:
         raise TaskConfigError(f"{task_path} has no residual section: nothing to learn")
+    from relay_d.training import runs
+    for run in runs.list_runs(task.residual.folder):  # two learners on one folder would overwrite each other's actors
+        if run.meta.get("format") == "learner" and run.status in (runs.STARTING, runs.RUNNING):
+            raise TaskConfigError(f"a learner already runs for {task.residual.folder}: {run.path.name} "
+                                  "(stop it first, or keep using it)")
     python = task.residual.python or envsetup.python_for("rl")
     argv = learner_command(task, python, device, pretrain, utd)
     run = launcher.start_job(task.residual.folder, "learner", lambda _: argv,
@@ -150,6 +164,19 @@ def _prepare(args) -> int:
     return EXIT_OK
 
 
+def _task(args) -> int:
+    from . import prepare, task_init
+
+    try:
+        out = task_init.make_task(args.dataset, args.checkpoint, args.output, args.task, args.instruction,
+                                  args.prepared, args.device or default_device())
+    except prepare.PrepareError as e:
+        print(f"refused: {e}", file=sys.stderr)
+        return EXIT_REFUSED
+    print(f"Done: {out}  (review it, then: rl_session / relay-d-rl learn --task {out})")
+    return EXIT_OK
+
+
 def _success_train(args) -> int:
     """relay_d.rl.success in the rl environment (torch, torchvision), as the learner runs."""
     import subprocess
@@ -166,7 +193,7 @@ def _success_train(args) -> int:
 def main(argv: Optional[List[str]] = None) -> int:
     args = build_parser().parse_args(argv)
     return {"report": _report, "prepare": _prepare, "env": _env, "learn": _learn,
-            "success-train": _success_train}[args.command](args)
+            "success-train": _success_train, "task": _task}[args.command](args)
 
 
 if __name__ == "__main__":

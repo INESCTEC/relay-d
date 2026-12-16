@@ -414,10 +414,12 @@ What Relay-D provides (`relay_d.rl`):
 | Piece | Role |
 |---|---|
 | `task.yaml` (`config.py`) | one file per task: base policy, start pose, time limit, safety, and the `residual:` section (`max_delta`, folder, demo `prepare` files, `eval_every`). Checked before the arm moves |
+| `relay-d-rl task --dataset ds --checkpoint ckpt` | writes the `task.yaml` from what `relay-d-convert` left next to the dataset and from the demos: start pose (robot joint order), time limit, `episode.end`, `residual` (runs `prepare` if needed). Review it before the arm moves |
 | `episode.py` | the episode loop without robot code: start pose → policy ⇄ takeover → end. Each end gives a label (success, failure, timeout, safety stop) |
 | `relay-d-rl env` | builds `~/.relayd/envs/rl` (torch); or set `python_rl` |
 | `residual_node.py` | the inference process: sends `a_base + δ`, logs every step, and has `/rl/start_episode` / `/rl/end_episode` |
 | `relay-d-rl learn --task task.yaml` | the learner. It pre-trains on the demos (actor 1), then learns from each new episode (half demos, half episodes per batch) and saves a version each time. It runs as a stoppable run (`relay-d-train --folder <folder> --list`), at low CPU priority so the robot's inference keeps its rate, and resumes after a crash |
+| `task.yaml` `episode.end` | when an episode looks finished: a one-value stream of the acquisition config (e.g. the gripper) went above `rises_above`, then stayed below `falls_below` for `for_s` s. The robot session stops the arm and asks for the label (`EndDetector`, `AppAPI.stream_value`) |
 | `relay-d-rl success-train <attempts> --camera <key>` | optional success classifier (frozen ResNet18 + logistic regression on the last frame of labelled attempts). Set `reward.success_model` in `task.yaml` and the robot session can propose (or, above `reward.auto_label`, set) the label |
 | `buffer.py` | pairs each actor step with the episode's recording: the actor learns from what the arm **did** (takeovers included), not from what it asked |
 
