@@ -1,6 +1,6 @@
 name: Pages
 
-# Publishes site/ (static HTML, no build step) to https://inesctec.github.io/relay-d/.
+# Publishes site/ (static HTML, no build step) to https://oss.inesctec.pt/relay-d/.
 # One-time setup: Settings -> Pages -> Source: GitHub Actions.
 
 on:

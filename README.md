@@ -2,7 +2,7 @@
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 [![CI](https://github.com/INESCTEC/relay-d/actions/workflows/ci.yml/badge.svg)](https://github.com/INESCTEC/relay-d/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/INESCTEC/relay-d)](https://github.com/INESCTEC/relay-d/releases)
-[![Website](https://img.shields.io/badge/website-demo%20video-orange)](https://inesctec.github.io/relay-d/)
+[![Website](https://img.shields.io/badge/website-demo%20video-orange)](https://oss.inesctec.pt/relay-d/)
 
 # Relay-D
 
@@ -482,7 +482,7 @@ Copyright © 2026 INESC TEC.
 
 ## 9. Documentation and resources
 
-- [Website and demo video](https://inesctec.github.io/relay-d/)
+- [Website and demo video](https://oss.inesctec.pt/relay-d/)
 - [Tutorials](docs/tutorials/README.md) — every page of the app, with its terminal equivalent
 - [CHANGELOG.md](CHANGELOG.md) — release history and notable changes
 - [CITATION.cff](CITATION.cff) — citation metadata; use this if you use Relay-D in academic work
