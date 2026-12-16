@@ -110,6 +110,7 @@ def start_fake_robot():
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--out", type=Path, default=REPO / "img" / "screenshots" / "tutorial")
+    ap.add_argument("--theme", choices=("light", "dark"), default="light")
     args = ap.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
 
@@ -126,7 +127,7 @@ def main():
     from relay_d.training import envsetup
 
     envsetup.default_env_dir = lambda fmt="lerobot": Path("~/.relayd/envs") / fmt
-    user_settings.save({**user_settings.values(), "hdf5_save_folder": str(recordings), "theme": "light",
+    user_settings.save({**user_settings.values(), "hdf5_save_folder": str(recordings), "theme": args.theme,
                         "startup_page": "help", "confirm_destructive": False,
                         **{f"python_{f}": f"~/.relayd/envs/{f}/bin/python" for f in ("robomimic", "lerobot", "rl")}})
 

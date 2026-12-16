@@ -6,7 +6,7 @@
 
 Scene on a 1920x1080 area at the top-left of the screen (the screen must stay free while it runs, ~5 min):
   left            the RelayDApp window, driven by this script (the mouse pointer moves to each button it presses)
-  top right       the ManiSkill viewer of relayd-sim (Franka picks a cube; placed with wmctrl)
+  top right       the robot: two live camera topics of relayd-sim (a Franka picks a cube)
   bottom right    a terminal (picture in picture) that types and runs the same step from the CLI / Python
   bottom          a caption bar: the step, and how many clicks it took so far
 
@@ -35,7 +35,7 @@ os.environ["RELAYD_SETTINGS_FILE"] = str(WORK / "settings.json")  # never the us
 REPO = Path(__file__).resolve().parents[1]
 W, H = 1920, 1080
 APP = (0, 0, 1200, 980)
-VIEWER = (1200, 0, 720, 540)
+CAMS = (1200, 0, 720, 540)
 TERM = (1200, 540, 720, 440)
 BAR = (0, 980, 1920, 100)
 
@@ -49,21 +49,12 @@ def vtt_time(t):
 assert vtt_time(3725.5) == "01:02:05.500" and vtt_time(0) == "00:00:00.000"
 
 
-def place_viewer(before, timeout=90):
-    """The ManiSkill viewer is the new top-level window: undecorate it and move it to VIEWER."""
-    end = time.time() + timeout
-    while time.time() < end:
-        ids = {line.split()[0] for line in subprocess.run(["wmctrl", "-l"], capture_output=True, text=True).stdout.splitlines()}
-        new = ids - before
-        if new:
-            wid = new.pop()
-            subprocess.run(["xprop", "-id", wid, "-f", "_MOTIF_WM_HINTS", "32c", "-set", "_MOTIF_WM_HINTS", "2, 0, 0, 0, 0"])
-            x, y, w, h = VIEWER
-            subprocess.run(["wmctrl", "-i", "-r", wid, "-e", f"0,{x},{y},{w},{h}"])
-            subprocess.run(["wmctrl", "-i", "-r", wid, "-b", "add,above"])
-            return wid
-        time.sleep(1)
-    raise SystemExit("the ManiSkill viewer window did not appear")
+def move_window(wid, rect, origin, above=False):
+    """Place an X window with wmctrl: GNOME ignores the position a frameless Qt window asks for."""
+    x, y, w, h = rect
+    subprocess.run(["wmctrl", "-i", "-r", wid, "-e", f"0,{origin[0] + x},{origin[1] + y},{w},{h}"])
+    if above:
+        subprocess.run(["wmctrl", "-i", "-r", wid, "-b", "add,above"])
 
 
 def main():
@@ -80,25 +71,25 @@ def main():
     shutil.copy(sim_cfg / "acquisition.yaml", WORK / "acquisition.yaml")
 
     # The simulator, with its viewer, before anything else (it takes a while to start)
-    before = {line.split()[0] for line in subprocess.run(["wmctrl", "-l"], capture_output=True, text=True).stdout.splitlines()}
-    sim = subprocess.Popen([str(args.sim / "scripts" / "sim.sh"), "panda", "--viewer", "--no-console"],
+    sim = subprocess.Popen([str(args.sim / "scripts" / "sim.sh"), "panda", "--no-console"],
                            stdout=open(WORK / "sim.log", "w"), stderr=subprocess.STDOUT, start_new_session=True)
 
     import rclpy
     from rclpy.executors import SingleThreadedExecutor
     from rclpy.node import Node
     from rclpy.qos import DurabilityPolicy, QoSProfile
+    from sensor_msgs.msg import Image
     from std_msgs.msg import Bool, String
     from std_srvs.srv import Trigger
-    from PyQt5.QtCore import QProcess, QProcessEnvironment, Qt
-    from PyQt5.QtGui import QCursor, QFont
+    from PyQt5.QtCore import QProcess, QProcessEnvironment, Qt, QTimer
+    from PyQt5.QtGui import QCursor, QFont, QImage, QPixmap
     from PyQt5.QtWidgets import QApplication, QHBoxLayout, QLabel, QPlainTextEdit, QVBoxLayout, QWidget
 
     from relay_d.utils import user_settings
 
     recordings = WORK / "recordings"
     recordings.mkdir()
-    user_settings.save({**user_settings.values(), "hdf5_save_folder": str(recordings), "theme": "light",
+    user_settings.save({**user_settings.values(), "hdf5_save_folder": str(recordings), "theme": "dark",
                         "startup_page": "help", "confirm_destructive": False, "train_use_terminal": False})
 
     import relay_d.acquisition.qt_app.app as app
@@ -119,24 +110,62 @@ def main():
     latched = QoSProfile(depth=10, durability=DurabilityPolicy.TRANSIENT_LOCAL)
     simnode.create_subscription(String, "/sim/episode_event", lambda m: events.append(m.data), latched)
     simnode.create_subscription(Bool, "/sim/success", lambda m: success.__setitem__(0, m.data), 10)
+    frames = {}  # camera -> latest rgb8 Image message, shown by the robot panel
+    for cam in ("front", "side"):
+        simnode.create_subscription(Image, f"/sim/camera/{cam}/image_raw", lambda m, c=cam: frames.__setitem__(c, m), 2)
     srv = {name: simnode.create_client(Trigger, f"/sim/{name}") for name in ("run_expert", "reset")}
     ex = SingleThreadedExecutor()
     ex.add_node(simnode)
     threading.Thread(target=ex.spin, daemon=True).start()
 
-    # Stage: a black backdrop, the app, the terminal, the caption bar
+    def pump(seconds):
+        end = time.time() + seconds
+        while time.time() < end:
+            qapp.processEvents()
+            time.sleep(0.01)
+
+    # Stage: the app, the terminal and the caption bar tile the 1920x1080 area below the desktop's top panel
+    avail = qapp.primaryScreen().availableGeometry()
+    origin = (avail.x(), avail.y())
+    if avail.width() < W or avail.height() < H:
+        raise SystemExit(f"the primary screen leaves {avail.width()}x{avail.height()} free, the video needs {W}x{H}")
+
     def frameless(widget, rect, on_top=False):
         flags = Qt.FramelessWindowHint | (Qt.WindowStaysOnTopHint if on_top else Qt.Widget)
         widget.setWindowFlags(widget.windowFlags() | flags)
-        widget.setGeometry(*rect)
+        widget.resize(rect[2], rect[3])
         widget.show()
-
-    backdrop = QWidget()
-    backdrop.setStyleSheet("background:#111;")
-    frameless(backdrop, (0, 0, W, H))
+        pump(0.5)
+        move_window(hex(int(widget.winId())), rect, origin, above=on_top)
 
     window = app.UI(Node("demo_video"))
     frameless(window, APP)
+
+    robot = QWidget()
+    robot.setStyleSheet("background:#0b0e14; color:#e6edf3;")
+    rl = QVBoxLayout(robot)
+    rl.setContentsMargins(10, 8, 10, 10)
+    rtitle = QLabel("The robot — live ROS camera topics (ManiSkill simulation)")
+    rtitle.setStyleSheet("color:#9aa4b5; font: bold 13px sans-serif;")
+    rl.addWidget(rtitle)
+    row = QHBoxLayout()
+    views = {cam: QLabel() for cam in ("front", "side")}
+    for v in views.values():
+        v.setAlignment(Qt.AlignCenter)
+        row.addWidget(v)
+    rl.addLayout(row, 1)
+
+    def show_frames():
+        for cam, v in views.items():
+            m = frames.get(cam)
+            if m is not None and m.encoding == "rgb8":
+                img = QImage(bytes(m.data), m.width, m.height, m.step, QImage.Format_RGB888)
+                v.setPixmap(QPixmap.fromImage(img).scaled(345, 345, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+
+    cam_timer = QTimer()
+    cam_timer.timeout.connect(show_frames)
+    cam_timer.start(50)
+    frameless(robot, CAMS, on_top=True)
 
     term = QWidget()
     term.setStyleSheet("background:#0f1724; color:#e6edf3;")
@@ -147,7 +176,7 @@ def main():
     lay.addWidget(title)
     out = QPlainTextEdit()
     out.setReadOnly(True)
-    out.setFont(QFont("DejaVu Sans Mono", 11))
+    out.setFont(QFont("DejaVu Sans Mono", 12))
     out.setStyleSheet("border:none;")
     lay.addWidget(out)
     frameless(term, TERM, on_top=True)
@@ -164,12 +193,6 @@ def main():
     bl.addWidget(clicks_label)
     frameless(bar, BAR, on_top=True)
 
-    def pump(seconds):
-        end = time.time() + seconds
-        while time.time() < end:
-            qapp.processEvents()
-            time.sleep(0.01)
-
     def until(cond, seconds=60, what="condition"):
         end = time.time() + seconds
         while not cond() and time.time() < end:
@@ -178,12 +201,11 @@ def main():
             raise SystemExit(f"timed out waiting for {what} ({seconds} s); message boxes: {boxes[-3:]}")
 
     # Capture starts once the viewer is in place
-    place_viewer(before)
-    until(lambda: srv["run_expert"].service_is_ready(), 120, "the simulator")
+    until(lambda: srv["run_expert"].service_is_ready() and len(frames) == 2, 120, "the simulator")
     pump(2)
     raw = WORK / "raw.mp4"
     ffmpeg = subprocess.Popen(["ffmpeg", "-loglevel", "error", "-y", "-f", "x11grab", "-framerate", "30", "-draw_mouse", "1",
-                               "-video_size", f"{W}x{H}", "-i", f"{os.environ.get('DISPLAY', ':0')}+0,0",
+                               "-video_size", f"{W}x{H}", "-i", f"{os.environ.get('DISPLAY', ':0')}+{origin[0]},{origin[1]}",
                                "-c:v", "h264_nvenc", "-preset", "p5", "-cq", "20", str(raw)], stdin=subprocess.PIPE)
     t0 = time.time()
     cues, clicks = [], [0]
@@ -273,7 +295,7 @@ def main():
     env.insert("S", str(session.relative_to(WORK)))
 
     # 3. Review and label
-    step("3 · Review and label: play a demo back, mark it success or failure")
+    step("3 · Review and label: check each demo, mark it success or failure")
     go("btn_review")
     review = window.page_review_ui
     review.session_dir = str(session)
@@ -284,12 +306,6 @@ def main():
         review.list_demos.setCurrentRow(row)
         pump(0.8)
         click(review.btn_success)
-    if review.tab_widget.count() > 1:
-        review.tab_widget.setCurrentIndex(review.tab_widget.count() - 1)
-        pump(0.5)
-        click(review.btn_play)
-        pump(5)
-        review.tab_widget.setCurrentIndex(0)
     shell("relay-d-label list $S")
 
     # 4. Convert
@@ -371,7 +387,7 @@ def main():
     window.close()
     os.killpg(sim.pid, 2)
     rclpy.try_shutdown()
-    return 0
+    os._exit(0)  # Qt and rclpy threads can crash while tearing down; everything is written by now
 
 
 if __name__ == "__main__":

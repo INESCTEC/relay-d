@@ -1,0 +1,22 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:08.576
+1 · Describe what to record: load a YAML config
+
+00:00:08.576 --> 00:00:44.084
+2 · Record demos: press Start, show the task, press Stop
+
+00:00:44.084 --> 00:00:57.169
+3 · Review and label: check each demo, mark it success or failure
+
+00:00:57.169 --> 00:01:10.802
+4 · Convert to a LeRobot dataset: one click
+
+00:01:10.802 --> 00:01:39.875
+5 · Train: pick a policy, press Start Training
+
+00:01:39.875 --> 00:02:03.271
+6 · Run the policy on the robot: choose it, press Start
+
+00:02:03.271 --> 00:02:08.779
+From demos to a running policy in 21 clicks — github.com/INESCTEC/relay-d

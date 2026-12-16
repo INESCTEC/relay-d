@@ -5,57 +5,79 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Relay-D — Learning from Demonstration on ROS 2, in one app</title>
 <meta name="description" content="Record robot demos, convert them to robomimic or LeRobot datasets, train and run the policy back on the robot — one app, a few clicks, ROS 2 Jazzy.">
+<meta name="theme-color" content="#0b0e14">
 <link rel="icon" href="media/logo.png">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 
+<nav class="top">
+  <a class="brand" href="#">Relay-D</a>
+  <div class="navlinks">
+    <a href="#demo">Demo</a><a href="#steps">How it works</a><a href="#install">Install</a>
+    <a class="gh" href="https://github.com/INESCTEC/relay-d">GitHub</a>
+  </div>
+</nav>
+
 <header class="hero">
-  <img class="logo" src="media/logo.png" alt="Relay-D logo" width="320">
-  <h1>From demonstration to robot policy, in one app.</h1>
-  <p class="lead">Relay-D records your ROS&nbsp;2 robot, turns the recordings into <b>robomimic</b> or <b>LeRobot</b>
+  <div class="glow" aria-hidden="true"></div>
+  <img class="logo reveal" src="media/logo.png" alt="Relay-D logo" width="440">
+  <h1 class="reveal">From demonstration to robot policy,<br><span class="grad">in one app.</span></h1>
+  <p class="lead reveal">Relay-D records your ROS&nbsp;2 robot, turns the recordings into <b>robomimic</b> or <b>LeRobot</b>
     datasets, trains the policy and runs it back on the robot. No glue scripts: a few clicks in the app, or the same
     steps from the terminal or Python.</p>
-  <p class="actions">
-    <a class="btn primary" href="#install">Install</a>
-    <a class="btn" href="https://github.com/INESCTEC/relay-d">GitHub</a>
+  <p class="actions reveal">
+    <a class="btn primary" href="#demo">▶ Watch the demo</a>
+    <a class="btn" href="#install">Install</a>
     <a class="btn" href="https://github.com/INESCTEC/relay-d/releases/latest">Latest release</a>
   </p>
+  <ol class="pipeline reveal" aria-label="The pipeline">
+    <li>Config</li><li>Record</li><li>Label</li><li>Convert</li><li>Train</li><li>Run</li>
+  </ol>
 </header>
 
 <main>
 
-<section id="demo">
-  <h2>See the whole loop in a few minutes</h2>
-  <p>A simulated Franka arm (ManiSkill over ROS&nbsp;2) is taught to pick a cube: load a config, record demos, review
-    and label them, convert, train and run the policy. The small window in the corner does the same steps from the
-    terminal and from Python.</p>
-  <video controls preload="metadata" poster="media/poster.jpg" width="1280">
-    <source src="media/demo.mp4" type="video/mp4">
-    <track kind="captions" src="media/demo.vtt" srclang="en" label="English" default>
-    Your browser cannot play this video. <a href="media/demo.mp4">Download it</a>.
-  </video>
+<section id="demo" class="reveal">
+  <h2>The whole loop, start to finish</h2>
+  <p class="sub">A simulated Franka arm (ManiSkill over ROS&nbsp;2) learns to pick a cube. The app on the left does
+    every step with a few clicks; the window in the corner does the same steps from the terminal and Python.</p>
+  <div class="frame">
+    <div class="frame-bar" aria-hidden="true"><i></i><i></i><i></i><span>RelayDApp — pick the cube</span></div>
+    <video controls preload="metadata" poster="media/poster.jpg">
+      <source src="media/demo.mp4" type="video/mp4">
+      <track kind="captions" src="media/demo.vtt" srclang="en" label="English">
+      Your browser cannot play this video. <a href="media/demo.mp4">Download it</a>.
+    </video>
+  </div>
+  <div class="stats">
+    <div><b>6</b><span>steps, one app</span></div>
+    <div><b>3</b><span>ways: GUI, CLI, Python</span></div>
+    <div><b>2</b><span>dataset formats: robomimic, LeRobot</span></div>
+    <div><b>0</b><span>glue scripts to write</span></div>
+  </div>
 </section>
 
 <section id="steps">
-  <h2>Six steps, one tool</h2>
-  <p>Every page of the app has a command that runs the same code and writes the same files. Mix them freely:
-    record in the GUI, convert on a server, train from a script.</p>
+  <h2 class="reveal">How it works</h2>
+  <p class="sub reveal">Every page of the app has a command that runs the same code and writes the same files. Mix them
+    freely: record in the GUI, convert on a server, train from a script. Click a screenshot to enlarge it.</p>
 
-  <article class="step">
-    <img src="media/config.png" alt="Config page with an acquisition config loaded and checked" loading="lazy">
-    <div>
-      <h3><span>1</span> Describe what to record</h3>
+  <article class="step reveal">
+    <figure><img src="media/config.png" alt="Config page with an acquisition config loaded and checked" loading="lazy"></figure>
+    <div class="text">
+      <h3><span>1</span>Describe what to record</h3>
       <p>Load a YAML config or build one from the live ROS topics: pick joints, TF frames and cameras. The app checks it
         before you record anything.</p>
-      <pre><code>relay-d-convert --config my_config.yaml --format robomimic --input recordings/ --check</code></pre>
+      <pre><code>relay-d-convert --config my_config.yaml --format robomimic \
+  --input recordings/ --check</code></pre>
     </div>
   </article>
 
-  <article class="step">
-    <img src="media/record.png" alt="Record page with live camera views and joint plots" loading="lazy">
-    <div>
-      <h3><span>2</span> Record demos</h3>
+  <article class="step reveal">
+    <figure><img src="media/record.png" alt="Record page with live camera views and joint plots" loading="lazy"></figure>
+    <div class="text">
+      <h3><span>2</span>Record demos</h3>
       <p>Live camera and joint views. Press <b>Start</b>, show the task, press <b>Stop</b>: each demo is saved,
         synchronised and checked.</p>
       <pre><code>from relay_d.acquisition.api import AppAPI
@@ -66,10 +88,10 @@ api.stop_recording()</code></pre>
     </div>
   </article>
 
-  <article class="step">
-    <img src="media/review.png" alt="Review page playing back a demo with its camera streams" loading="lazy">
-    <div>
-      <h3><span>3</span> Review and label</h3>
+  <article class="step reveal">
+    <figure><img src="media/review.png" alt="Review page playing back a demo with its camera streams" loading="lazy"></figure>
+    <div class="text">
+      <h3><span>3</span>Review and label</h3>
       <p>Play any demo back, frame by frame, and mark it success or failure. Labels travel with the file and decide
         what gets converted.</p>
       <pre><code>relay-d-label set rec.h5 --outcome success
@@ -77,10 +99,10 @@ relay-d-label list recordings/</code></pre>
     </div>
   </article>
 
-  <article class="step">
-    <img src="media/postprocess.png" alt="Post-process page converting recordings to a training dataset" loading="lazy">
-    <div>
-      <h3><span>4</span> Convert to a training dataset</h3>
+  <article class="step reveal">
+    <figure><img src="media/postprocess.png" alt="Post-process page converting recordings to a training dataset" loading="lazy"></figure>
+    <div class="text">
+      <h3><span>4</span>Convert to a training dataset</h3>
       <p>One click to robomimic HDF5 or LeRobotDataset v3.0, with the observation and action configs the robot will
         need at run time.</p>
       <pre><code>relay-d-convert --config my_config.yaml --format lerobot \
@@ -88,39 +110,49 @@ relay-d-label list recordings/</code></pre>
     </div>
   </article>
 
-  <article class="step">
-    <img src="media/train.png" alt="Train page with a run and its loss curve" loading="lazy">
-    <div>
-      <h3><span>5</span> Train</h3>
-      <p>Pick a policy (ACT, Diffusion, SmolVLA, BC-RNN, ...) and press <b>Train</b>. The app sets up the training
-        environment for you and follows every run.</p>
-      <pre><code>relay-d-train --folder my_dataset/ --format lerobot --policy act --steps 100000</code></pre>
+  <article class="step reveal">
+    <figure><img src="media/train.png" alt="Train page with a run and its settings" loading="lazy"></figure>
+    <div class="text">
+      <h3><span>5</span>Train</h3>
+      <p>Pick a policy (ACT, Diffusion, SmolVLA, BC-RNN, ...) and press <b>Start Training</b>. The app sets up the
+        training environment for you and follows every run.</p>
+      <pre><code>relay-d-train --folder my_dataset/ --format lerobot \
+  --policy act --steps 100000</code></pre>
     </div>
   </article>
 
-  <article class="step">
-    <img src="media/run.png" alt="Run page starting a trained policy on the robot" loading="lazy">
-    <div>
-      <h3><span>6</span> Run it on the robot</h3>
-      <p>Choose the checkpoint and press <b>Run</b>: Relay-D reads the sensors, runs the policy and sends the actions,
-        with the same config it recorded with.</p>
-      <pre><code>lfd-inference-node --checkpoint &lt;run&gt;/checkpoints/last/pretrained_model</code></pre>
+  <article class="step reveal">
+    <figure><img src="media/run.png" alt="Run page starting a trained policy on the robot" loading="lazy"></figure>
+    <div class="text">
+      <h3><span>6</span>Run it on the robot</h3>
+      <p>Choose the checkpoint and press <b>Start</b>: Relay-D reads the sensors, runs the policy and sends the
+        actions, with the same config it recorded with.</p>
+      <pre><code>lfd-inference-node \
+  --checkpoint &lt;run&gt;/checkpoints/last/pretrained_model</code></pre>
     </div>
   </article>
 </section>
 
-<section id="install">
-  <h2>Install in two commands</h2>
-  <p>Ubuntu 24.04 with <a href="https://docs.ros.org/en/jazzy/Installation/Ubuntu-Install-Debs.html">ROS&nbsp;2 Jazzy</a>:</p>
-  <pre><code>git clone https://github.com/INESCTEC/relay-d.git && cd relay-d
-./scripts/install.sh        # then: RelayDApp</code></pre>
-  <p>The script installs Relay-D next to ROS without touching its NumPy, and builds the LeRobot and robomimic
-    training environments. Safe to run again. Manual steps are in the
-    <a href="https://github.com/INESCTEC/relay-d#4-installation">README</a>.</p>
+<section id="install" class="reveal">
+  <div class="panel">
+    <div>
+      <h2>Install in two commands</h2>
+      <p class="sub">Ubuntu 24.04 with <a href="https://docs.ros.org/en/jazzy/Installation/Ubuntu-Install-Debs.html">ROS&nbsp;2 Jazzy</a>.
+        The script installs Relay-D next to ROS without touching its NumPy, and builds the LeRobot and robomimic
+        training environments. Safe to run again.</p>
+    </div>
+    <div class="term">
+      <div class="frame-bar" aria-hidden="true"><i></i><i></i><i></i><span>bash</span></div>
+      <pre><code><span class="p">$</span> git clone https://github.com/INESCTEC/relay-d.git && cd relay-d
+<span class="p">$</span> ./scripts/install.sh
+<span class="p">$</span> RelayDApp</code></pre>
+    </div>
+  </div>
 </section>
 
-<section id="ways">
+<section id="ways" class="reveal">
   <h2>GUI, CLI or Python: same code, same files</h2>
+  <div class="tablewrap">
   <table>
     <thead><tr><th>Step</th><th>In the app</th><th>Terminal</th><th>Python</th></tr></thead>
     <tbody>
@@ -132,24 +164,38 @@ relay-d-label list recordings/</code></pre>
       <tr><td>Measure, residual RL</td><td>RL</td><td><code>relay-d-rl</code></td><td>—</td></tr>
     </tbody>
   </table>
+  </div>
 </section>
 
-<section id="learn">
+<section id="learn" class="reveal">
   <h2>Learn more</h2>
-  <ul class="links">
-    <li><a href="https://github.com/INESCTEC/relay-d/tree/main/docs/tutorials">Step-by-step tutorials</a> — every page of the app, with its terminal equivalent</li>
-    <li><a href="https://github.com/INESCTEC/relay-d/blob/main/CHANGELOG.md">Changelog</a></li>
-    <li><a href="https://github.com/INESCTEC/relay-d/blob/main/docs/diagrams/architecture.md">Architecture</a></li>
-    <li><a href="https://github.com/INESCTEC/relay-d/blob/main/CITATION.cff">Cite Relay-D</a></li>
-  </ul>
+  <div class="cards">
+    <a class="card" href="https://github.com/INESCTEC/relay-d/tree/main/docs/tutorials"><b>Tutorials</b><span>Every page of the app, step by step, with its terminal equivalent.</span></a>
+    <a class="card" href="https://github.com/INESCTEC/relay-d/blob/main/docs/diagrams/architecture.md"><b>Architecture</b><span>How recording, conversion, training and inference fit together.</span></a>
+    <a class="card" href="https://github.com/INESCTEC/relay-d/blob/main/CHANGELOG.md"><b>Changelog</b><span>What changed in each release, and how to upgrade.</span></a>
+    <a class="card" href="https://github.com/INESCTEC/relay-d/blob/main/CITATION.cff"><b>Cite Relay-D</b><span>Using it in your research? Citation details here.</span></a>
+  </div>
 </section>
 
 </main>
 
 <footer>
-  <img src="media/inesctec_banner.png" alt="INESC TEC" height="48">
+  <a href="https://www.inesctec.pt"><img src="media/inesctec_banner.png" alt="INESC TEC — we are science, technology, innovation"></a>
   <p>Relay-D © 2026 INESC TEC · <a href="https://github.com/INESCTEC/relay-d/blob/main/LICENSE">GPL-3.0-or-later</a></p>
 </footer>
 
+<dialog id="zoom" aria-label="Enlarged screenshot"><img alt=""></dialog>
+
+<script>
+  // Fade sections in as they scroll into view; click a screenshot to see it full size.
+  const io = new IntersectionObserver(es => es.forEach(e => e.isIntersecting && (e.target.classList.add("in"), io.unobserve(e.target))),
+                                      { threshold: 0.12 });
+  document.querySelectorAll(".reveal").forEach(el => io.observe(el));
+  const zoom = document.getElementById("zoom"), zimg = zoom.querySelector("img");
+  document.querySelectorAll(".step img").forEach(img => img.addEventListener("click", () => {
+    zimg.src = img.src; zimg.alt = img.alt; zoom.showModal();
+  }));
+  zoom.addEventListener("click", () => zoom.close());
+</script>
 </body>
 </html>
