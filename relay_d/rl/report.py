@@ -63,7 +63,7 @@ def _demo_row(path: str, name: str, group: h5py.Group, label: oc.Outcome, pause_
 
 
 def build(paths: Iterable[str], pause_s: float = 1.0, still: float = 0.002, long_factor: float = 2.0,
-          last_eval: int = 10) -> Dict:
+          min_eval: int = 5) -> Dict:
     rows = []
     found, unreadable = oc.list_outcomes(paths)  # files h5py cannot open are reported, not silently left out
     for path, name, label in found:
@@ -80,7 +80,7 @@ def build(paths: Iterable[str], pause_s: float = 1.0, still: float = 0.002, long
                 r["issues"].append(f"long: {r['duration_s']:.1f} s ({r['duration_s'] / median(ok_durations):.1f}x "
                                    f"the median success)")
     return {"demos": rows, "by_checkpoint": _by_checkpoint(rows), "rl": _by_actor(rows),
-            "rl_recent": _recent_evaluation(rows, last_eval), "unreadable": unreadable,
+            "rl_summary": _summary(rows, min_eval), "unreadable": unreadable,
             "without_checkpoint": _counts([r for r in rows if not r["checkpoint"]])}
 
 
@@ -116,24 +116,39 @@ def wilson(successes: int, n: int, z: float = 1.96) -> Optional[List[float]]:
     return [round(max(0.0, centre - half), 3), round(min(1.0, centre + half), 3)]
 
 
-def _recent_evaluation(rows: List[Dict], last: int) -> List[Dict]:
-    """Per checkpoint: the newest ``last`` labelled residual evaluation episodes pooled over actor versions (one actor
-    version rarely has more than one), next to the policy alone (delta0); each with its 95% interval."""
+def _verdict(actor: List[float], base: Optional[List[float]]) -> str:
+    if base is None:
+        return "no policy-alone episodes to compare with"
+    if actor[0] > base[1]:
+        return "better than the policy alone"
+    if actor[1] < base[0]:
+        return "worse than the policy alone"
+    return "not clearly different from the policy alone yet: more episodes narrow it"
+
+
+def _summary(rows: List[Dict], min_eval: int) -> List[Dict]:
+    """Per checkpoint with RL episodes: the policy alone (delta0), and each actor version measured on at least
+    ``min_eval`` evaluation episodes (rl_session.py --evaluate: one frozen actor, no exploration). Each with its
+    success rate over labelled episodes, its 95% interval and, for the actors, a verdict against the policy alone.
+    Actor versions with fewer episodes (the training session's one evaluation episode per version) are left out."""
     out = []
-    for ckpt in sorted({r["checkpoint"] or "" for r in rows if r["mode"] == "residual"}):
+    for ckpt in sorted({r["checkpoint"] or "" for r in rows if r["mode"] in ("delta0", "residual")}):
         mine = [r for r in rows if (r["checkpoint"] or "") == ckpt and r["outcome"] in (oc.SUCCESS, oc.FAILURE)]
-        evals = sorted((r for r in mine if r["mode"] == "residual" and r["explore"] is False
-                        and r["actor_version"] is not None),
-                       key=lambda r: (int(r["actor_version"]), os.path.getmtime(r["file"])))[-last:]
-        if not evals:
-            continue
-        base = [r for r in mine if r["mode"] == "delta0"]
-        ok, base_ok = sum(r["outcome"] == oc.SUCCESS for r in evals), sum(r["outcome"] == oc.SUCCESS for r in base)
-        out.append({"checkpoint": ckpt, "episodes": len(evals), "success": ok,
-                    "actors": [int(evals[0]["actor_version"]), int(evals[-1]["actor_version"])],
-                    "success_rate": round(ok / len(evals), 3), "interval": wilson(ok, len(evals)),
-                    "delta0_episodes": len(base), "delta0_success_rate": round(base_ok / len(base), 3) if base else None,
-                    "delta0_interval": wilson(base_ok, len(base))})
+
+        def rate(group):
+            ok = sum(r["outcome"] == oc.SUCCESS for r in group)
+            return {"episodes": len(group), "success": ok, "success_rate": round(ok / len(group), 3) if group else None,
+                    "interval": wilson(ok, len(group))}
+
+        base = rate([r for r in mine if r["mode"] == "delta0"])
+        versions = {}
+        for r in mine:
+            if r["mode"] == "residual" and r["explore"] is False and r["actor_version"] is not None:
+                versions.setdefault(int(r["actor_version"]), []).append(r)
+        actors = [{"actor_version": v, **rate(g)} for v, g in sorted(versions.items()) if len(g) >= min_eval]
+        for a in actors:
+            a["verdict"] = _verdict(a["interval"], base["interval"])
+        out.append({"checkpoint": ckpt, "policy_alone": base, "actors": actors, "min_eval": min_eval})
     return out
 
 
@@ -174,24 +189,25 @@ def format_text(rep: Dict, disagreement: Optional[Dict] = None) -> str:
                          + (f"; successes take {c['mean_success_duration_s']} s" if c["mean_success_duration_s"] else "")
                          + (f"; peak force {c['max_peak_tcp_force_n']} N" if c["max_peak_tcp_force_n"] is not None else "")
                          + (f"; {c['safety_stops']} safety stops" if c["safety_stops"] else ""))
+    def rate(g):
+        return (f"{g['success']} of {g['episodes']} = {_pct(g['success_rate'])}  (likely between "
+                f"{_pct(g['interval'][0])} and {_pct(g['interval'][1])})") if g["episodes"] else "no episodes yet"
+
+    for summ in rep.get("rl_summary", []):
+        lines.append(f"Success rate, {_short(summ['checkpoint'])} (labelled episodes; a timeout or safety stop is not a "
+                     "success)")
+        lines.append(f"  policy alone:      {rate(summ['policy_alone'])}")
+        for a in summ["actors"]:
+            lines.append(f"  residual actor {a['actor_version']}: {rate(a)} -> {a['verdict']}")
+        if not summ["actors"]:
+            lines.append(f"  residual: no actor measured yet (rl_session.py --evaluate, >= {summ['min_eval']} episodes)")
     if rep.get("rl"):
-        lines.append("RL episodes (evaluation = no exploration: the number to compare with the policy alone)")
+        lines.append("RL episodes in detail (evaluation = no exploration; exploring episodes do not measure the actor)")
         for g in rep["rl"]:
             what = ("policy alone (delta0)" if g["mode"] == "delta0" else
                     f"actor {g['actor_version']}, {'exploring' if g['explore'] else 'EVALUATION'}")
             lines.append(f"  {_short(g['checkpoint'])} {what}: {g['total']} episodes, {g['success']} success, "
                          f"{g['failed']} failed, {g['stopped']} stopped -> {_pct(g['success_rate'])}")
-        for g in rep.get("rl_recent", []):
-            def ci(i):
-                return f"95%: {_pct(i[0])}-{_pct(i[1])}" if i else ""
-            lines.append(f"  {_short(g['checkpoint'])} last {g['episodes']} EVALUATION episodes (actors "
-                         f"{g['actors'][0]}-{g['actors'][1]}): {g['success']} success -> {_pct(g['success_rate'])} "
-                         f"({ci(g['interval'])}) vs the policy alone "
-                         + (f"{_pct(g['delta0_success_rate'])} ({ci(g['delta0_interval'])}, {g['delta0_episodes']} "
-                            "episodes)" if g["delta0_episodes"] else "-: no delta0 episodes")
-                         + ("; the intervals overlap: not a clear difference yet"
-                            if g["interval"] and g["delta0_interval"] and g["interval"][0] <= g["delta0_interval"][1]
-                            and g["delta0_interval"][0] <= g["interval"][1] else ""))
     w = rep["without_checkpoint"]
     if w["total"]:
         lines.append(f"Demos without a checkpoint (teleoperated, corrections): {w['total']} "

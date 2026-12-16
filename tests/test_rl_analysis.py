@@ -87,22 +87,36 @@ def test_rl_episodes_per_actor_version_with_evaluation_apart(tmp_path):
     assert "policy alone (delta0): 3 episodes" in text and "actor 3, EVALUATION: 2 episodes" in text
 
 
-def test_the_newest_evaluation_episodes_are_pooled_against_the_policy_alone(tmp_path):
+def test_the_summary_gives_each_measured_actor_a_rate_and_a_verdict(tmp_path):
     ck = "/runs/act/pretrained_model"
-    for i in range(10):  # the policy alone: 6 of 10
-        _recording(tmp_path / f"d{i}.h5", label=("success" if i < 6 else "failure",), checkpoint=ck, mode="delta0")
-    # one evaluation episode per actor version, as the learner makes a version per episode: the oldest two fail
-    for v in range(1, 13):
-        _recording(tmp_path / f"e{v}.h5", label=("success" if v > 2 else "failure",), checkpoint=ck, mode="residual",
-                   actor_version=v * 5, explore=False)
-    _recording(tmp_path / "x.h5", label=("failure",), checkpoint=ck, mode="residual", actor_version=99, explore=True)
-    rep = report.build([str(tmp_path)], last_eval=10)
-    (g,) = rep["rl_recent"]
-    assert (g["episodes"], g["success"], g["actors"]) == (10, 10, [15, 60])  # versions 3..12: exploring left out
-    assert g["delta0_success_rate"] == 0.6 and g["interval"][1] == 1.0 and g["interval"][0] > 0.6
+    for i in range(10):  # the policy alone: 3 of 10
+        _recording(tmp_path / f"d{i}.h5", label=("success" if i < 3 else "failure",), checkpoint=ck, mode="delta0")
+    for i in range(15):  # actor 40 measured with --evaluate: 14 of 15
+        _recording(tmp_path / f"a{i}.h5", label=("success" if i else "failure",), checkpoint=ck, mode="residual",
+                   actor_version=40, explore=False)
+    for v in (5, 10):  # training session: one evaluation episode per version, too few to measure
+        _recording(tmp_path / f"t{v}.h5", label=("success",), checkpoint=ck, mode="residual", actor_version=v,
+                   explore=False)
+    _recording(tmp_path / "x.h5", label=("success",), checkpoint=ck, mode="residual", actor_version=40, explore=True)
+    rep = report.build([str(tmp_path)])
+    (s,) = rep["rl_summary"]
+    assert (s["policy_alone"]["episodes"], s["policy_alone"]["success_rate"]) == (10, 0.3)
+    (a,) = s["actors"]  # versions 5 and 10 left out; the exploring episode does not count
+    assert (a["actor_version"], a["episodes"], a["success"]) == (40, 15, 14)
+    assert a["verdict"] == "better than the policy alone"
     text = report.format_text(rep)
-    assert "last 10 EVALUATION episodes (actors 15-60): 10 success -> 100%" in text and "overlap" in text
+    assert "policy alone:      3 of 10 = 30%  (likely between 11% and 60%)" in text
+    assert "residual actor 40: 14 of 15 = 93%" in text and "-> better than the policy alone" in text
     assert report.wilson(0, 0) is None and report.wilson(6, 10) == [0.313, 0.832]
+    assert report._verdict([0.5, 0.9], [0.3, 0.8]).startswith("not clearly different")
+    assert report._verdict([0.1, 0.3], [0.5, 0.9]) == "worse than the policy alone"
+
+
+def test_without_a_measured_actor_the_summary_says_how_to_measure_one(tmp_path):
+    ck = "/runs/act/pretrained_model"
+    _recording(tmp_path / "d.h5", label=("success",), checkpoint=ck, mode="delta0")
+    _recording(tmp_path / "t.h5", label=("success",), checkpoint=ck, mode="residual", actor_version=5, explore=False)
+    assert "no actor measured yet (rl_session.py --evaluate, >= 5 episodes)" in report.format_text(report.build([str(tmp_path)]))
 
 
 def test_suspicious_demos(recordings):
