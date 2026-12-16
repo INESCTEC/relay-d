@@ -30,6 +30,8 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--prepared", help="a prepare file: adds where the policy disagrees with the recordings")
     r.add_argument("--json", action="store_true", help="the report as JSON")
     r.add_argument("--pause", type=float, default=1.0, help="a still stretch longer than this (s) is a pause")
+    r.add_argument("--last-eval", type=int, default=10, help="residual RL: pool the newest N evaluation episodes "
+                   "(over actor versions) against the policy alone")
     p = sub.add_parser("prepare", help="replay a policy over a converted dataset")
     p.add_argument("--dataset", required=True, help="dataset written by relay-d-convert: robomimic .h5 or LeRobot folder (the policy's own training "
                    "dataset is best: same frames, state order read from it)")
@@ -142,7 +144,7 @@ def _report(args) -> int:
     if missing:
         print(f"error: not found: {', '.join(missing)}", file=sys.stderr)
         return EXIT_USAGE
-    rep = report.build(args.paths, pause_s=args.pause)
+    rep = report.build(args.paths, pause_s=args.pause, last_eval=args.last_eval)
     dis = prepare.disagreement(args.prepared) if args.prepared else None
     if args.json:
         print(json.dumps({**rep, "disagreement": dis}, indent=1, default=str))

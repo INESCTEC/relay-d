@@ -87,6 +87,24 @@ def test_rl_episodes_per_actor_version_with_evaluation_apart(tmp_path):
     assert "policy alone (delta0): 3 episodes" in text and "actor 3, EVALUATION: 2 episodes" in text
 
 
+def test_the_newest_evaluation_episodes_are_pooled_against_the_policy_alone(tmp_path):
+    ck = "/runs/act/pretrained_model"
+    for i in range(10):  # the policy alone: 6 of 10
+        _recording(tmp_path / f"d{i}.h5", label=("success" if i < 6 else "failure",), checkpoint=ck, mode="delta0")
+    # one evaluation episode per actor version, as the learner makes a version per episode: the oldest two fail
+    for v in range(1, 13):
+        _recording(tmp_path / f"e{v}.h5", label=("success" if v > 2 else "failure",), checkpoint=ck, mode="residual",
+                   actor_version=v * 5, explore=False)
+    _recording(tmp_path / "x.h5", label=("failure",), checkpoint=ck, mode="residual", actor_version=99, explore=True)
+    rep = report.build([str(tmp_path)], last_eval=10)
+    (g,) = rep["rl_recent"]
+    assert (g["episodes"], g["success"], g["actors"]) == (10, 10, [15, 60])  # versions 3..12: exploring left out
+    assert g["delta0_success_rate"] == 0.6 and g["interval"][1] == 1.0 and g["interval"][0] > 0.6
+    text = report.format_text(rep)
+    assert "last 10 EVALUATION episodes (actors 15-60): 10 success -> 100%" in text and "overlap" in text
+    assert report.wilson(0, 0) is None and report.wilson(6, 10) == [0.313, 0.832]
+
+
 def test_suspicious_demos(recordings):
     folder, *_ = recordings
     issues = {r["file"].rsplit("/", 1)[1]: r["issues"] for r in report.build([str(folder)])["demos"]}

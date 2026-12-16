@@ -9,6 +9,7 @@ writes it); demos without one (teleoperated demos, corrections) are counted apar
 """
 
 import os
+from math import sqrt
 from statistics import median
 from typing import Dict, Iterable, List, Optional
 
@@ -61,7 +62,8 @@ def _demo_row(path: str, name: str, group: h5py.Group, label: oc.Outcome, pause_
             "explore": label.extras.get("explore")}
 
 
-def build(paths: Iterable[str], pause_s: float = 1.0, still: float = 0.002, long_factor: float = 2.0) -> Dict:
+def build(paths: Iterable[str], pause_s: float = 1.0, still: float = 0.002, long_factor: float = 2.0,
+          last_eval: int = 10) -> Dict:
     rows = []
     found, unreadable = oc.list_outcomes(paths)  # files h5py cannot open are reported, not silently left out
     for path, name, label in found:
@@ -77,7 +79,8 @@ def build(paths: Iterable[str], pause_s: float = 1.0, still: float = 0.002, long
             if r["duration_s"] and r["duration_s"] > limit:
                 r["issues"].append(f"long: {r['duration_s']:.1f} s ({r['duration_s'] / median(ok_durations):.1f}x "
                                    f"the median success)")
-    return {"demos": rows, "by_checkpoint": _by_checkpoint(rows), "rl": _by_actor(rows), "unreadable": unreadable,
+    return {"demos": rows, "by_checkpoint": _by_checkpoint(rows), "rl": _by_actor(rows),
+            "rl_recent": _recent_evaluation(rows, last_eval), "unreadable": unreadable,
             "without_checkpoint": _counts([r for r in rows if not r["checkpoint"]])}
 
 
@@ -102,6 +105,36 @@ def _stats(mine: List[Dict]) -> Dict:
             "mean_success_duration_s": round(sum(ok) / len(ok), 2) if ok else None,
             "max_peak_tcp_force_n": max(forces) if forces else None,
             "safety_stops": sum(r["safety_events"] for r in mine)}
+
+
+def wilson(successes: int, n: int, z: float = 1.96) -> Optional[List[float]]:
+    """95% interval of a success rate from n labelled episodes (Wilson: sound for small n and 0 / 100%)."""
+    if n <= 0:
+        return None
+    p, z2 = successes / n, z * z
+    centre, half = (p + z2 / (2 * n)) / (1 + z2 / n), z * sqrt(p * (1 - p) / n + z2 / (4 * n * n)) / (1 + z2 / n)
+    return [round(max(0.0, centre - half), 3), round(min(1.0, centre + half), 3)]
+
+
+def _recent_evaluation(rows: List[Dict], last: int) -> List[Dict]:
+    """Per checkpoint: the newest ``last`` labelled residual evaluation episodes pooled over actor versions (one actor
+    version rarely has more than one), next to the policy alone (delta0); each with its 95% interval."""
+    out = []
+    for ckpt in sorted({r["checkpoint"] or "" for r in rows if r["mode"] == "residual"}):
+        mine = [r for r in rows if (r["checkpoint"] or "") == ckpt and r["outcome"] in (oc.SUCCESS, oc.FAILURE)]
+        evals = sorted((r for r in mine if r["mode"] == "residual" and r["explore"] is False
+                        and r["actor_version"] is not None),
+                       key=lambda r: (int(r["actor_version"]), os.path.getmtime(r["file"])))[-last:]
+        if not evals:
+            continue
+        base = [r for r in mine if r["mode"] == "delta0"]
+        ok, base_ok = sum(r["outcome"] == oc.SUCCESS for r in evals), sum(r["outcome"] == oc.SUCCESS for r in base)
+        out.append({"checkpoint": ckpt, "episodes": len(evals), "success": ok,
+                    "actors": [int(evals[0]["actor_version"]), int(evals[-1]["actor_version"])],
+                    "success_rate": round(ok / len(evals), 3), "interval": wilson(ok, len(evals)),
+                    "delta0_episodes": len(base), "delta0_success_rate": round(base_ok / len(base), 3) if base else None,
+                    "delta0_interval": wilson(base_ok, len(base))})
+    return out
 
 
 def _by_checkpoint(rows: List[Dict]) -> Dict[str, Dict]:
@@ -148,6 +181,17 @@ def format_text(rep: Dict, disagreement: Optional[Dict] = None) -> str:
                     f"actor {g['actor_version']}, {'exploring' if g['explore'] else 'EVALUATION'}")
             lines.append(f"  {_short(g['checkpoint'])} {what}: {g['total']} episodes, {g['success']} success, "
                          f"{g['failed']} failed, {g['stopped']} stopped -> {_pct(g['success_rate'])}")
+        for g in rep.get("rl_recent", []):
+            def ci(i):
+                return f"95%: {_pct(i[0])}-{_pct(i[1])}" if i else ""
+            lines.append(f"  {_short(g['checkpoint'])} last {g['episodes']} EVALUATION episodes (actors "
+                         f"{g['actors'][0]}-{g['actors'][1]}): {g['success']} success -> {_pct(g['success_rate'])} "
+                         f"({ci(g['interval'])}) vs the policy alone "
+                         + (f"{_pct(g['delta0_success_rate'])} ({ci(g['delta0_interval'])}, {g['delta0_episodes']} "
+                            "episodes)" if g["delta0_episodes"] else "-: no delta0 episodes")
+                         + ("; the intervals overlap: not a clear difference yet"
+                            if g["interval"] and g["delta0_interval"] and g["interval"][0] <= g["delta0_interval"][1]
+                            and g["delta0_interval"][0] <= g["interval"][1] else ""))
     w = rep["without_checkpoint"]
     if w["total"]:
         lines.append(f"Demos without a checkpoint (teleoperated, corrections): {w['total']} "
