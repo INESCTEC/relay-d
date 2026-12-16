@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.2.0] — 2026-12-04
+## [1.0.0] — 2026-12-15
 
 ### Upgrade notes (read first)
 - **robomimic policies no longer normalize observations (`train.hdf5_normalize_obs: false`, robomimic's own default).** With it on,
@@ -43,6 +43,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Start refuses to record** while an input cannot be subscribed (it was left out of the demo silently).
 
 ### Added
+- **Website** (`site/`, published to GitHub Pages by `.github/workflows/pages.yml`): what Relay-D does, a demo video of the
+  whole loop on a simulated robot, and each step with its terminal equivalent. `scripts/demo_video.py` records the video again.
+- **Release workflow** (`.github/workflows/release.yml`): a `v<version>` tag builds the sdist and wheel and publishes a GitHub
+  Release with this file's section as its notes (it refuses a tag that does not match `pyproject.toml`).
+- The copyright notice moved from `LICENSE` to `NOTICE`, so `LICENSE` is the plain GPL-3.0 text (GitHub now recognises it).
 - **Outcome labels (success / failure) on recorded demos**, stored inside each `.h5` (attributes of
   `data/<demo>/metadata`):
   - **Where to set them:** Review page buttons and filter, an optional question after Stop (setting *Ask success /
@@ -577,3 +582,6 @@ One path from collection to inference; nothing kept that the trainers ignore or 
 - Shared `relay_d.utils` module (colored console logger, config loader).
 - Packaging via `pyproject.toml` (setuptools backend), with `RelayDApp` and
   `lfd-inference-node` console-script entry points.
+
+[Unreleased]: https://github.com/INESCTEC/relay-d/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/INESCTEC/relay-d/releases/tag/v1.0.0

@@ -4,14 +4,14 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "relay-d"
-version = "0.2.0"
+version = "1.0.0"
 description = "Combined LfD data acquisition (RelayDApp) and policy inference/action-dispatch package"
 readme = "README.md"
 requires-python = ">=3.12"
 license = { text = "GPL-3.0-or-later" }
 authors = [{ name = "INESC TEC" }]
 classifiers = [
-    "Development Status :: 4 - Beta",
+    "Development Status :: 5 - Production/Stable",
     "Intended Audience :: Developers",
     "Intended Audience :: Science/Research",
     "License :: OSI Approved :: GNU General Public License v3 or later (GPLv3+)",
@@ -38,6 +38,7 @@ Homepage = "https://github.com/INESCTEC/relay-d"
 Repository = "https://github.com/INESCTEC/relay-d"
 Issues = "https://github.com/INESCTEC/relay-d/issues"
 Changelog = "https://github.com/INESCTEC/relay-d/blob/main/CHANGELOG.md"
+Documentation = "https://inesctec.github.io/relay-d/"
 
 [project.optional-dependencies]
 # PyPI's published `robomimic` only goes up to 0.3.0 and is NOT compatible

@@ -13,8 +13,8 @@ authors:
   - given-names: Artur
     family-names: Cordeiro
     affiliation: INESC TEC
-version: 0.2.0
-date-released: "2026-12-04"
+version: 1.0.0
+date-released: "2026-12-15"
 repository-code: "https://github.com/INESCTEC/relay-d"
 url: "https://github.com/INESCTEC/relay-d"
 license: GPL-3.0-or-later
