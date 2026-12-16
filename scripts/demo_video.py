@@ -98,7 +98,7 @@ def main():
 
     recordings = WORK / "recordings"
     recordings.mkdir()
-    user_settings.save({**user_settings.values(), "hdf5_save_folder": str(recordings), "theme": "light",
+    user_settings.save({**user_settings.values(), "hdf5_save_folder": str(recordings), "theme": "dark",
                         "startup_page": "help", "confirm_destructive": False, "train_use_terminal": False})
 
     import relay_d.acquisition.qt_app.app as app
