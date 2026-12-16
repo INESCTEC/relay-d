@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Relay-D — Learning from Demonstration on ROS 2, in one app</title>
+<meta name="description" content="Record robot demos, convert them to robomimic or LeRobot datasets, train and run the policy back on the robot — one app, a few clicks, ROS 2 Jazzy.">
+<link rel="icon" href="media/logo.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="hero">
+  <img class="logo" src="media/logo.png" alt="Relay-D logo" width="320">
+  <h1>From demonstration to robot policy, in one app.</h1>
+  <p class="lead">Relay-D records your ROS&nbsp;2 robot, turns the recordings into <b>robomimic</b> or <b>LeRobot</b>
+    datasets, trains the policy and runs it back on the robot. No glue scripts: a few clicks in the app, or the same
+    steps from the terminal or Python.</p>
+  <p class="actions">
+    <a class="btn primary" href="#install">Install</a>
+    <a class="btn" href="https://github.com/INESCTEC/relay-d">GitHub</a>
+    <a class="btn" href="https://github.com/INESCTEC/relay-d/releases/latest">Latest release</a>
+  </p>
+</header>
+
+<main>
+
+<section id="demo">
+  <h2>See the whole loop in a few minutes</h2>
+  <p>A simulated Franka arm (ManiSkill over ROS&nbsp;2) is taught to pick a cube: load a config, record demos, review
+    and label them, convert, train and run the policy. The small window in the corner does the same steps from the
+    terminal and from Python.</p>
+  <video controls preload="metadata" poster="media/poster.jpg" width="1280">
+    <source src="media/demo.mp4" type="video/mp4">
+    <track kind="captions" src="media/demo.vtt" srclang="en" label="English" default>
+    Your browser cannot play this video. <a href="media/demo.mp4">Download it</a>.
+  </video>
+</section>
+
+<section id="steps">
+  <h2>Six steps, one tool</h2>
+  <p>Every page of the app has a command that runs the same code and writes the same files. Mix them freely:
+    record in the GUI, convert on a server, train from a script.</p>
+
+  <article class="step">
+    <img src="media/config.png" alt="Config page with an acquisition config loaded and checked" loading="lazy">
+    <div>
+      <h3><span>1</span> Describe what to record</h3>
+      <p>Load a YAML config or build one from the live ROS topics: pick joints, TF frames and cameras. The app checks it
+        before you record anything.</p>
+      <pre><code>relay-d-convert --config my_config.yaml --format robomimic --input recordings/ --check</code></pre>
+    </div>
+  </article>
+
+  <article class="step">
+    <img src="media/record.png" alt="Record page with live camera views and joint plots" loading="lazy">
+    <div>
+      <h3><span>2</span> Record demos</h3>
+      <p>Live camera and joint views. Press <b>Start</b>, show the task, press <b>Stop</b>: each demo is saved,
+        synchronised and checked.</p>
+      <pre><code>from relay_d.acquisition.api import AppAPI
+api = AppAPI("my_config.yaml", output_dir="recordings/")
+api.start_spinning(); api.start_recording()
+...  # the robot does the task
+api.stop_recording()</code></pre>
+    </div>
+  </article>
+
+  <article class="step">
+    <img src="media/review.png" alt="Review page playing back a demo with its camera streams" loading="lazy">
+    <div>
+      <h3><span>3</span> Review and label</h3>
+      <p>Play any demo back, frame by frame, and mark it success or failure. Labels travel with the file and decide
+        what gets converted.</p>
+      <pre><code>relay-d-label set rec.h5 --outcome success
+relay-d-label list recordings/</code></pre>
+    </div>
+  </article>
+
+  <article class="step">
+    <img src="media/postprocess.png" alt="Post-process page converting recordings to a training dataset" loading="lazy">
+    <div>
+      <h3><span>4</span> Convert to a training dataset</h3>
+      <p>One click to robomimic HDF5 or LeRobotDataset v3.0, with the observation and action configs the robot will
+        need at run time.</p>
+      <pre><code>relay-d-convert --config my_config.yaml --format lerobot \
+  --input recordings/ --output my_dataset</code></pre>
+    </div>
+  </article>
+
+  <article class="step">
+    <img src="media/train.png" alt="Train page with a run and its loss curve" loading="lazy">
+    <div>
+      <h3><span>5</span> Train</h3>
+      <p>Pick a policy (ACT, Diffusion, SmolVLA, BC-RNN, ...) and press <b>Train</b>. The app sets up the training
+        environment for you and follows every run.</p>
+      <pre><code>relay-d-train --folder my_dataset/ --format lerobot --policy act --steps 100000</code></pre>
+    </div>
+  </article>
+
+  <article class="step">
+    <img src="media/run.png" alt="Run page starting a trained policy on the robot" loading="lazy">
+    <div>
+      <h3><span>6</span> Run it on the robot</h3>
+      <p>Choose the checkpoint and press <b>Run</b>: Relay-D reads the sensors, runs the policy and sends the actions,
+        with the same config it recorded with.</p>
+      <pre><code>lfd-inference-node --checkpoint &lt;run&gt;/checkpoints/last/pretrained_model</code></pre>
+    </div>
+  </article>
+</section>
+
+<section id="install">
+  <h2>Install in two commands</h2>
+  <p>Ubuntu 24.04 with <a href="https://docs.ros.org/en/jazzy/Installation/Ubuntu-Install-Debs.html">ROS&nbsp;2 Jazzy</a>:</p>
+  <pre><code>git clone https://github.com/INESCTEC/relay-d.git && cd relay-d
+./scripts/install.sh        # then: RelayDApp</code></pre>
+  <p>The script installs Relay-D next to ROS without touching its NumPy, and builds the LeRobot and robomimic
+    training environments. Safe to run again. Manual steps are in the
+    <a href="https://github.com/INESCTEC/relay-d#4-installation">README</a>.</p>
+</section>
+
+<section id="ways">
+  <h2>GUI, CLI or Python: same code, same files</h2>
+  <table>
+    <thead><tr><th>Step</th><th>In the app</th><th>Terminal</th><th>Python</th></tr></thead>
+    <tbody>
+      <tr><td>Record</td><td>Record → Start / Stop</td><td>your teleop script</td><td><code>AppAPI.start_recording()</code></td></tr>
+      <tr><td>Label</td><td>Review → Success / Failure</td><td><code>relay-d-label</code></td><td><code>AppAPI.set_outcome()</code></td></tr>
+      <tr><td>Convert</td><td>Data Post Process</td><td><code>relay-d-convert</code></td><td><code>AppAPI.shutdown(convert=True)</code></td></tr>
+      <tr><td>Train</td><td>Train</td><td><code>relay-d-train</code></td><td>—</td></tr>
+      <tr><td>Run</td><td>Run</td><td><code>lfd-inference-node</code></td><td><code>InferenceSession</code></td></tr>
+      <tr><td>Measure, residual RL</td><td>RL</td><td><code>relay-d-rl</code></td><td>—</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="learn">
+  <h2>Learn more</h2>
+  <ul class="links">
+    <li><a href="https://github.com/INESCTEC/relay-d/tree/main/docs/tutorials">Step-by-step tutorials</a> — every page of the app, with its terminal equivalent</li>
+    <li><a href="https://github.com/INESCTEC/relay-d/blob/main/CHANGELOG.md">Changelog</a></li>
+    <li><a href="https://github.com/INESCTEC/relay-d/blob/main/docs/diagrams/architecture.md">Architecture</a></li>
+    <li><a href="https://github.com/INESCTEC/relay-d/blob/main/CITATION.cff">Cite Relay-D</a></li>
+  </ul>
+</section>
+
+</main>
+
+<footer>
+  <img src="media/inesctec_banner.png" alt="INESC TEC" height="48">
+  <p>Relay-D © 2026 INESC TEC · <a href="https://github.com/INESCTEC/relay-d/blob/main/LICENSE">GPL-3.0-or-later</a></p>
+</footer>
+
+</body>
+</html>

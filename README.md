@@ -1,5 +1,8 @@
 ![logo](./img/relayd_logo.png)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
+[![CI](https://github.com/INESCTEC/relay-d/actions/workflows/ci.yml/badge.svg)](https://github.com/INESCTEC/relay-d/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/INESCTEC/relay-d)](https://github.com/INESCTEC/relay-d/releases)
+[![Website](https://img.shields.io/badge/website-demo%20video-orange)](https://inesctec.github.io/relay-d/)
 
 # Relay-D
 
@@ -13,7 +16,7 @@
 
 ## 1. Project status
 
-This project is currently **in progress**: it is actively being developed and core functionality (recording, conversion, and inference) is working end-to-end, but features and structure may still change.
+**Stable — 1.0.0.** Recording, review and labelling, conversion (robomimic / LeRobot), training and live inference work end to end and are covered by CI (with and without ROS 2). Config formats follow [Semantic Versioning](https://semver.org/): breaking changes only in a new major version, listed in the [CHANGELOG](CHANGELOG.md). Residual RL and running policies on real hardware have so far been validated in simulation only (see [Known issues](#7-known-issues)).
 
 ---
 
@@ -462,7 +465,7 @@ The full pipeline — from YAML config, through recording and conversion, to tra
 
 ## 7. Known issues
 
-- **No automated test suite for ROS 2-dependent code paths.** CI builds the package and runs the ROS-free pytest suite (config parsing, dataset conversion); changes touching `rclpy`/`tf2_ros` code paths must currently be validated manually (e.g. running `RelayDApp`, recording a demo, converting it). See [CONTRIBUTING.md](CONTRIBUTING.md).
+- **No robot in CI.** CI runs the whole suite twice: on a plain runner and inside `ros:jazzy` (rclpy, the recorder, the dispatcher, `AppAPI`), but against no live robot or simulator. The end-to-end pipeline on a simulated robot (`scripts/sim_e2e_test.py`) is run by hand. See [CONTRIBUTING.md](CONTRIBUTING.md).
 - **Residual RL has only been tested in simulation (URSim).** Its reward comes from a person's labels, and the actor does not see the cameras yet. On a real robot keep `max_delta` small and the robot's own safety limits on.
 - **Checkpoints run code when loaded.** Robomimic `.pth` checkpoints are Python pickles, so loading one executes whatever is inside. Only load checkpoints you trained or trust. LeRobot checkpoints (safetensors) do not have this problem.
 - **`robomimic` version mismatch on PyPI.** The published `robomimic` package on PyPI only goes up to `0.3.0`, which is **not** compatible with checkpoints trained against a newer [ARISE-Initiative](https://github.com/ARISE-Initiative/robomimic) source checkout (this project targets `>=0.4`). You must install your own `robomimic` source checkout in editable mode before installing the `[robomimic]` extra — see [Installation](#4-installation).
@@ -471,7 +474,7 @@ The full pipeline — from YAML config, through recording and conversion, to tra
 
 ## 8. License
 
-Relay-D is licensed under the **GNU General Public License v3.0 or later** — see [LICENSE](LICENSE) for the full text.
+Relay-D is licensed under the **GNU General Public License v3.0 or later** — see [LICENSE](LICENSE) for the full text and [NOTICE](NOTICE) for the copyright notice, authors and the libraries it uses.
 
 Copyright © 2026 INESC TEC.
 
@@ -479,6 +482,8 @@ Copyright © 2026 INESC TEC.
 
 ## 9. Documentation and resources
 
+- [Website and demo video](https://inesctec.github.io/relay-d/)
+- [Tutorials](docs/tutorials/README.md) — every page of the app, with its terminal equivalent
 - [CHANGELOG.md](CHANGELOG.md) — release history and notable changes
 - [CITATION.cff](CITATION.cff) — citation metadata; use this if you use Relay-D in academic work
 - `relay_d/dispatch/config_templates/*.yaml` and `relay_d/acquisition/qt_app/ui/config/templates/config_template.yaml` — reference config templates for the dispatch and acquisition subsystems
