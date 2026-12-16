@@ -92,13 +92,23 @@ def dataset_inputs(info: dict) -> Tuple[int, Dict[str, Tuple[str, tuple]]]:
     return state, images
 
 
+INFO_COPY = "dataset_info.json"  # the training dataset's meta/info.json, copied by Relay-D's training next to the checkpoints
+
+
 def dataset_info(checkpoint: Path) -> Optional[dict]:
-    """``meta/info.json`` of the dataset this checkpoint was trained on (via ``train_config.json``), if it is still there."""
+    """``meta/info.json`` of the dataset this checkpoint was trained on (via ``train_config.json``), if it is still there;
+    else the copy Relay-D's training keeps (``dataset_info.json``) in the checkpoint folder or the run above it, so a
+    checkpoint copied to another PC still knows its state order and fps."""
     root = _dataset_root(checkpoint)
-    try:
-        return json.loads((root / "meta" / "info.json").read_text()) if root else None
-    except (OSError, ValueError):
-        return None
+    candidates = [root / "meta" / "info.json"] if root else []
+    folder = Path(checkpoint).resolve()
+    candidates += [d / INFO_COPY for d in [folder, *list(folder.parents)[:4]]]  # pretrained_model .. the run folder
+    for path in candidates:
+        try:
+            return json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+    return None
 
 
 def dataset_task(checkpoint: Path) -> Optional[str]:

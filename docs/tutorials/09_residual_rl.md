@@ -36,12 +36,12 @@ It needs: a trained policy (tutorial 6), its demos prepared (tutorial 8.2), and 
 7. **Add the `residual` section** to `task.yaml`:
    ```yaml
    residual:
-     max_delta: 0.02                       # small on a real robot
+     # max_delta: auto (default) is small; a number or one per column also works
      folder: rl/
      offline: [datasets/screwdriver_robomimic/screwdriver.prepare.h5]
      eval_every: 5
    ```
-8. **RL → Choose task.yaml...** → the line under it shows `max_delta 0.02, folder .../rl, 1 offline file(s)`.
+8. **RL → Choose task.yaml...** → the line under it shows `max_delta auto, folder .../rl, 1 offline file(s)`.
    *Device* `cuda` (the default) → **Start Learner**. The run appears as *running*; its log shows the pre-training, then
    "actor 1".
 9. **Episodes with the residual** (robot side, the same command as step 5): each uses the newest actor; every 5th
@@ -82,7 +82,7 @@ episode:
 safety:
   max_tcp_force_n: 35
 residual:
-  max_delta: 0.02                                         # largest correction per action column
+  # max_delta: auto                                       # default: 2% of each action column's range in offline
   folder: rl/                                             # actors/, steps/, episodes/, training_runs/ (the learner)
   offline: [out/dataset.prepare.h5]                       # the demos (relay-d-rl prepare)
   eval_every: 5                                           # every 5th episode: no exploration

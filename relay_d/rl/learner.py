@@ -17,6 +17,7 @@ from typing import Dict
 import numpy as np
 
 from relay_d.rl.buffer import BufferError, state_keys_of, transitions
+from relay_d.rl.config import parse_max_delta
 
 
 def _sample(data, n, rng):
@@ -40,7 +41,7 @@ def _widths(t: Dict[str, np.ndarray]):
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--actor-dir", required=True)
-    p.add_argument("--max-delta", type=float, required=True, help="the same as the residual node's")
+    p.add_argument("--max-delta", type=parse_max_delta, required=True, help="the same as the residual node's")
     p.add_argument("--offline", nargs="*", default=[], help="prepare files of the demos")
     p.add_argument("--online", help="folder the episode files arrive in")
     p.add_argument("--pretrain", type=int, default=1000, help="updates on the demos before version 1")

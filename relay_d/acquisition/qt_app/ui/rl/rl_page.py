@@ -231,7 +231,7 @@ class RLPage:
         else:
             self.task = task
             r = task.residual
-            self.label_task.setText(f"{task.task}: max_delta {r.max_delta}, folder {r.folder}, "
+            self.label_task.setText(f"{task.task}: max_delta {r.max_delta or 'auto'}, folder {r.folder}, "
                                     f"{len(r.offline)} offline file(s); Python: {r.python or envsetup.python_for('rl')}")
         self._set_busy(0)
         self.refresh_runs()

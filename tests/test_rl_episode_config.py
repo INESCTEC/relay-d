@@ -193,14 +193,16 @@ def test_the_residual_section(task_dir):
     (task_dir / "demos.prepare.h5").write_bytes(b"x")
     t = load_task(_task(task_dir, residual={"max_delta": 0.02, "folder": "rl", "offline": ["demos.prepare.h5"]}))
     r = t.residual
-    assert (r.max_delta, r.eval_every, r.python) == (0.02, 5, None)
+    assert (r.max_delta, r.eval_every, r.python) == ([0.02], 5, None)  # one number: every column
     assert r.folder == str(task_dir / "rl") and r.offline == [str(task_dir / "demos.prepare.h5")]
     assert r.path("actors") == str(task_dir / "rl" / "actors")
     assert load_task(_task(task_dir)).residual is None  # no section: the policy runs unchanged
 
 
 @pytest.mark.parametrize("residual, message", [
-    ({"folder": "rl"}, "residual.max_delta: must be a number"),
+    ({"folder": "rl"}, "auto needs the demos"),
+    ({"max_delta": "big", "folder": "rl"}, "must be a number"),
+    ({"max_delta": [0.02, 0], "folder": "rl"}, "must be > 0"),
     ({"max_delta": 0, "folder": "rl"}, "must be > 0"),
     ({"max_delta": 0.02}, "residual.folder: missing"),
     ({"max_delta": 0.02, "folder": "rl", "offline": "x.h5"}, "list of prepare files"),
@@ -211,3 +213,42 @@ def test_the_residual_section(task_dir):
 def test_bad_residual_sections(task_dir, residual, message):
     with pytest.raises(TaskConfigError, match=message):
         load_task(_task(task_dir, residual=residual))
+
+
+def _prepare_file(path, actions):
+    """A prepare file with these demo actions (a_base + delta), as relay-d-rl prepare writes them."""
+    import h5py
+    import numpy as np
+
+    with h5py.File(path, "w") as f:
+        for i, a in enumerate(actions):
+            a = np.asarray(a, np.float32)
+            f[f"data/demo_{i}/a_base"], f[f"data/demo_{i}/delta"] = a - 0.5, np.full_like(a, 0.5)
+
+
+def test_auto_max_delta_is_a_fraction_of_each_action_columns_range(task_dir):
+    """Joints in rad and a gripper in 0..255 need different limits: one number cannot fit both, nor a new action."""
+    _prepare_file(task_dir / "demos.prepare.h5", [[[0.0, 0.0], [1.0, 100.0]], [[-1.0, 50.0]]])
+    residual = {"folder": "rl", "offline": ["demos.prepare.h5"]}
+    assert load_task(_task(task_dir, residual=residual)).residual.max_delta == pytest.approx([0.04, 2.0])
+    residual["max_delta_fraction"] = 0.1
+    assert load_task(_task(task_dir, residual=residual)).residual.max_delta == pytest.approx([0.2, 10.0])
+    assert load_task(_task(task_dir, residual=residual), check_files=False).residual.max_delta == []  # reads nothing
+    residual["max_delta"] = [0.02, 4]
+    assert load_task(_task(task_dir, residual=residual)).residual.max_delta == [0.02, 4.0]
+    residual["max_delta"] = [0.02, 4, 1]
+    with pytest.raises(TaskConfigError, match="3 values, but the actions have 2 columns"):
+        load_task(_task(task_dir, residual=residual))
+
+
+def test_auto_max_delta_refuses_a_column_that_never_changes(task_dir):
+    _prepare_file(task_dir / "demos.prepare.h5", [[[0.0, 7.0], [1.0, 7.0]]])
+    with pytest.raises(TaskConfigError, match=r"column\(s\) \[1\] never change"):
+        load_task(_task(task_dir, residual={"folder": "rl", "offline": ["demos.prepare.h5"]}))
+
+
+def test_max_delta_round_trips_through_the_command_line():
+    from relay_d.rl.config import max_delta_arg, parse_max_delta
+
+    assert parse_max_delta("0.02") == [0.02]
+    assert parse_max_delta(max_delta_arg([0.0245, 4.56])) == [0.0245, 4.56]

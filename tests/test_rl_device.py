@@ -50,7 +50,7 @@ def test_prepare_takes_the_infer_device_setting(tmp_path, monkeypatch, settings_
     from relay_d.rl import cli, prepare
 
     got = {}
-    monkeypatch.setattr(prepare, "prepare", lambda dataset, checkpoint, output, device, progress=None:
+    monkeypatch.setattr(prepare, "prepare", lambda dataset, checkpoint, output, device, progress=None, **kw:
                         got.update(device=device) or "out.prepare.h5")
     assert cli.main(["prepare", "--dataset", "d.h5", "--checkpoint", "m.pth"]) == 0 and got["device"] == "cuda"
     assert cli.main(["prepare", "--dataset", "d.h5", "--checkpoint", "m.pth", "--device", "cpu"]) == 0
@@ -69,7 +69,7 @@ def test_the_residual_node_leaves_the_base_policy_device_to_the_setting(monkeypa
         def __init__(self, **kwargs):
             got.update(kwargs)
 
-        def run(self, parent_pid=None):
+        def run(self, parent_pid=None, hz=None):
             return True
 
         def close(self):

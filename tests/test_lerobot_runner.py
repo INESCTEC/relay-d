@@ -363,3 +363,16 @@ def test_a_moved_training_dataset_is_found_next_to_its_run(tmp_path):
     assert dataset_info(ck)["features"]["observation.state"]["names"] == ["j.0"]
     (base / "ur5" / "meta" / "info.json").unlink()  # not there either: no info (the runner then warns and falls back)
     assert dataset_info(ck) is None
+
+
+def test_a_copied_checkpoint_keeps_its_datasets_info(tmp_path):
+    """Trained on another PC: train_config.json names a dataset that is not here. The info.json copy the training
+    keeps in the checkpoint (or the run above it) still gives the state order and fps, not the obs_config guess."""
+    run = tmp_path / "run"
+    ck = _lerobot_folder(run / "output" / "checkpoints" / "000100" / "pretrained_model")
+    (ck / "train_config.json").write_text(json.dumps({"dataset": {"root": "/home/ironman/gone"}}))
+    assert dataset_info(ck) is None
+    (run / "dataset_info.json").write_text(json.dumps({"fps": 30, "features": {STATE: {"names": ["j.0", "g"]}}}))
+    assert dataset_info(ck)["fps"] == 30  # the run folder's copy
+    (ck / "dataset_info.json").write_text(json.dumps({"fps": 15, "features": {STATE: {"names": ["j.0", "g"]}}}))
+    assert dataset_info(ck)["fps"] == 15  # the checkpoint's own copy (it alone travels with a copied checkpoint)

@@ -1,4 +1,6 @@
-"""Replay a trained policy over a converted robomimic dataset: what the policy would have done at every recorded step.
+"""Replay a trained policy over a converted dataset (a robomimic .h5 or a LeRobot folder): what the policy would have
+done at every recorded step. A LeRobot dataset gives the policy its own state order and the decoded video frames it
+was trained on (relay_d.rl.lerobot_episodes); prefer the very dataset the policy was trained on.
 
 For each demo, in order and from a reset policy (RNNs and action queues are stateful), the policy gets the demo's
 observations exactly as it was trained on them, and its action is stored next to the recorded one:
@@ -13,6 +15,7 @@ dataset it was made from. A sampling policy (GMM, diffusion) gives one sample pe
 """
 
 import os
+from contextlib import contextmanager
 from datetime import datetime
 from typing import Callable, Dict, List, Optional
 
@@ -35,14 +38,43 @@ def demo_order(f: h5py.File) -> List[str]:
 
 
 def _check_dataset(path: str) -> None:
+    from relay_d.rl.lerobot_episodes import is_lerobot_dataset
+
+    if is_lerobot_dataset(path):
+        return
     if not os.path.isfile(path):
-        raise PrepareError(f"{path}: no such file")
+        raise PrepareError(f"{path}: no such file (a robomimic .h5 or a LeRobot dataset folder)")
     try:
         with h5py.File(path, "r") as f:
             if "mask" not in f or "data" not in f:
-                raise PrepareError(f"{path} is not a converted robomimic dataset (relay-d-convert --format robomimic)")
+                raise PrepareError(f"{path} is not a converted dataset (relay-d-convert: a robomimic .h5 or a LeRobot folder)")
     except OSError as e:
         raise PrepareError(f"{path} could not be read: {e}") from e
+
+
+@contextmanager
+def _demos(dataset: str):
+    """(obs of the first demo for checks, a function obs_keys -> iterator of (name, obs, actions, rewards, dones,
+    attrs)) for a robomimic .h5 or a LeRobot dataset folder."""
+    from relay_d.rl import lerobot_episodes
+
+    if lerobot_episodes.is_lerobot_dataset(dataset):
+        def lerobot(obs_keys):
+            for name, obs, actions, rewards, dones in lerobot_episodes.episodes(dataset, obs_keys):
+                yield name, obs, actions, rewards, dones, {}
+
+        yield lerobot_episodes.obs_spec(dataset), lerobot
+        return
+    with h5py.File(dataset, "r") as src:
+        names = demo_order(src)
+
+        def robomimic(obs_keys):
+            for name in names:
+                demo = src["data"][name]
+                yield (name, {k: demo["obs"][k] for k in obs_keys}, demo["actions"][()], demo["rewards"][()],
+                       demo["dones"][()], {k: demo.attrs[k] for k in KEPT_ATTRS if k in demo.attrs})
+
+        yield src["data"][names[0]]["obs"], robomimic
 
 
 def obs_config_state_order(dataset: str) -> Optional[List[str]]:
@@ -61,30 +93,34 @@ def obs_config_state_order(dataset: str) -> Optional[List[str]]:
 
 
 def default_runner(checkpoint: str, device: str = "cpu", python: Optional[str] = None,
-                   fallback_state_keys: Optional[List[str]] = None):
+                   fallback_state_keys: Optional[List[str]] = None, state_keys: Optional[List[str]] = None):
     """The policy in its own worker process (its venv), as lfd-inference-node runs it."""
     from relay_d.dispatch.api import detect_backend
     from relay_d.dispatch.remote_runner import SubprocessPolicyRunner
 
     kwargs = {"python_executable": python} if python else {}
     return SubprocessPolicyRunner(backend=detect_backend(checkpoint), checkpoint=checkpoint, device=device,
-                                  fallback_state_keys=fallback_state_keys, **kwargs)
+                                  fallback_state_keys=fallback_state_keys, state_keys=state_keys, **kwargs)
 
 
 def prepare(dataset: str, checkpoint: str, output: Optional[str] = None, device: str = "cpu",
-            runner_factory: Optional[Callable] = None, progress: Callable[[str], None] = logger.info) -> str:
+            runner_factory: Optional[Callable] = None, progress: Callable[[str], None] = logger.info,
+            policy_state_keys: Optional[List[str]] = None) -> str:
     """Write the prepare file and return its path. Raises PrepareError before writing when the inputs do not fit."""
     _check_dataset(dataset)
-    output = output or os.path.splitext(dataset)[0] + ".prepare.h5"
+    output = output or os.path.splitext(dataset.rstrip(os.sep))[0] + ".prepare.h5"  # a LeRobot folder: next to it
     if os.path.exists(output):
         raise PrepareError(f"{output} already exists; not overwriting it")
+    from relay_d.rl import lerobot_episodes
+
+    if policy_state_keys is None and lerobot_episodes.is_lerobot_dataset(dataset):
+        policy_state_keys = lerobot_episodes.state_order(dataset)  # the dataset the policy was trained on, in its order
     runner = (runner_factory(checkpoint, device) if runner_factory else
-              default_runner(checkpoint, device, fallback_state_keys=obs_config_state_order(dataset)))
+              default_runner(checkpoint, device, fallback_state_keys=obs_config_state_order(dataset),
+                             state_keys=policy_state_keys))
     partial = output + ".partial"
     try:
-        with h5py.File(dataset, "r") as src:
-            names = demo_order(src)
-            first_obs = src["data"][names[0]]["obs"]
+        with _demos(dataset) as (first_obs, demos):
             missing = [k for k in runner.obs_keys if k not in first_obs]
             if missing:
                 raise PrepareError(f"the policy reads {missing}, which the dataset does not have "
@@ -94,10 +130,7 @@ def prepare(dataset: str, checkpoint: str, output: Optional[str] = None, device:
                 out.attrs.update({"checkpoint": os.path.abspath(checkpoint), "dataset": os.path.abspath(dataset),
                                   "created": datetime.now().isoformat(timespec="seconds"),
                                   "obs_keys": list(runner.obs_keys), "state_keys": keys})
-                for i, name in enumerate(names):
-                    demo = src["data"][name]
-                    obs = {k: demo["obs"][k] for k in runner.obs_keys}
-                    actions = demo["actions"][()]
+                for i, (name, obs, actions, rewards, dones, attrs) in enumerate(demos(runner.obs_keys)):
                     runner.reset()
                     a_base = np.stack([np.asarray(runner.get_action({k: v[t] for k, v in obs.items()}), np.float32)
                                        for t in range(len(actions))])
@@ -106,12 +139,12 @@ def prepare(dataset: str, checkpoint: str, output: Optional[str] = None, device:
                                            f"{actions.shape[1:]}: not the same action layout")
                     g = out.create_group(f"data/{name}")
                     g["a_base"], g["delta"] = a_base, (actions - a_base).astype(np.float32)
-                    g["rewards"], g["dones"] = demo["rewards"][()], demo["dones"][()]
-                    g["state"] = np.concatenate([demo["obs"][k][()].reshape(len(actions), -1) for k in keys] + [a_base],
+                    g["rewards"], g["dones"] = rewards, dones
+                    g["state"] = np.concatenate([np.asarray(obs[k]).reshape(len(actions), -1) for k in keys] + [a_base],
                                                 axis=1).astype(np.float32)
-                    g.attrs.update({k: demo.attrs[k] for k in KEPT_ATTRS if k in demo.attrs})
+                    g.attrs.update(attrs)
                     progress(f"{name}: {len(actions)} steps, mean |delta| {float(np.abs(g['delta'][()]).mean()):.4f} "
-                             f"({i + 1}/{len(names)})")
+                             f"({i + 1})")
         os.replace(partial, output)
     except BaseException:
         if os.path.exists(partial):

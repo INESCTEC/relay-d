@@ -259,3 +259,45 @@ def test_the_obs_config_next_to_the_dataset_gives_the_fallback_state_order(tmp_p
         sort_keys=False))
     assert rp.obs_config_state_order(str(tmp_path / "ds.h5")) == ["joints", "eef"]  # file order, cameras out
     assert rp.obs_config_state_order(str(tmp_path / "elsewhere" / "ds.h5")) is None
+
+
+def test_prepare_hands_the_state_order_to_the_policy(dataset, monkeypatch):
+    seen = {}
+
+    def runner(checkpoint, device, **kwargs):
+        seen.update(kwargs)
+        raise rp.PrepareError("stop here")
+
+    monkeypatch.setattr(rp, "default_runner", runner)
+    with pytest.raises(rp.PrepareError, match="stop here"):
+        rp.prepare(dataset, "/fake/ckpt", policy_state_keys=["robot_joint_pos", "robot_gripper_pos"])
+    assert seen["state_keys"] == ["robot_joint_pos", "robot_gripper_pos"]
+
+
+def test_prepare_reads_a_lerobot_dataset_like_its_robomimic_twin(tmp_path, fake_runner):
+    """The same recordings converted both ways prepare to the same a_base / delta / rewards: no second conversion is
+    needed for a LeRobot policy. Cameras come out of the videos BGR, as from robomimic (the runner flips them)."""
+    pytest.importorskip("av")
+    from relay_d.rl import lerobot_episodes
+
+    recs = [_recording(tmp_path / "r1.h5", n=12, label=("success",)),
+            _recording(tmp_path / "r2.h5", n=9, label=("failure", "timeout"))]
+    for r in recs:  # a plain colour per channel, to see the channel order survive the video
+        with h5py.File(r, "a") as f:
+            f["data/demo_0/camera_rgb/images"][...] = np.array([200, 100, 30], np.uint8)
+    both = {}
+    for fmt, out in (("robomimic", tmp_path / "ds.h5"), ("lerobot", tmp_path / "ds_lerobot")):
+        assert YAMLDrivenConverter(data_config=json.loads(json.dumps(DATA_CONFIG))).convert_multiple_files(
+            fmt, recs, str(out))
+        both[fmt] = rp.prepare(str(out), "/fake/ckpt", runner_factory=fake_runner, progress=lambda m: None)
+    assert both["lerobot"] == str(tmp_path / "ds_lerobot.prepare.h5")
+    with h5py.File(both["robomimic"], "r") as rob, h5py.File(both["lerobot"], "r") as ler:
+        assert list(ler.attrs["state_keys"]) == list(rob.attrs["state_keys"])
+        for demo, episode in (("demo_0", "episode_0"), ("demo_1", "episode_1")):
+            for k in ("a_base", "delta", "rewards", "dones", "state"):
+                np.testing.assert_allclose(ler[f"data/{episode}/{k}"][()], rob[f"data/{demo}/{k}"][()], atol=1e-5)
+    frames = next(lerobot_episodes.episodes(tmp_path / "ds_lerobot", ["agentview_image"]))[1]["agentview_image"]
+    with h5py.File(tmp_path / "ds.h5", "r") as rob:
+        assert frames.shape == rob["data/demo_0/obs/agentview_image"].shape
+        np.testing.assert_allclose(frames.mean(axis=(0, 1, 2)), rob["data/demo_0/obs/agentview_image"][()].mean(axis=(0, 1, 2)),
+                                   atol=6)  # lossy video, same channel order

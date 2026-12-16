@@ -459,3 +459,20 @@ def test_a_failing_or_stopped_job_is_seen_as_such(tmp_path):
     while runs.read_run(long).status != runs.RUNNING and _t.time() < end:
         _t.sleep(0.1)
     assert runs.stop(long, grace=5) and _wait_done(long).status == runs.STOPPED
+
+
+def test_a_lerobot_run_keeps_its_datasets_info_for_the_checkpoints(folder):
+    ds = next(d for d in launcher.find_datasets(folder) if d.format == LEROBOT)
+    run = folder / "training_runs" / "r"
+    launcher.build_command(TrainJob(ds, "py", "act"), run)
+    assert json.loads((run / "dataset_info.json").read_text())["fps"] == 10
+    launcher.build_command(TrainJob(ds, "py", "act"), folder / "training_runs" / "dry", write=False)
+    assert not (folder / "training_runs" / "dry").exists()
+    # at the end of the run the copy goes into each checkpoint (a copied checkpoint takes it along)
+    import subprocess
+
+    command = "mkdir -p output/checkpoints/000100/pretrained_model output/checkpoints/last/pretrained_model"
+    (run / "run.sh").write_text(launcher._RUN_SCRIPT.format(name="r", command=command, quoted=shlex.quote(command)))
+    subprocess.run(["bash", str(run / "run.sh")], input="\n", capture_output=True, text=True, timeout=30)
+    for step in ("000100", "last"):
+        assert json.loads((run / f"output/checkpoints/{step}/pretrained_model/dataset_info.json").read_text())["fps"] == 10

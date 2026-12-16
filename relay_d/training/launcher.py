@@ -21,6 +21,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 import h5py
 
+from relay_d.dispatch.lerobot_runner import INFO_COPY
 from relay_d.utils import user_settings
 from relay_d.utils.coloring_logger import logger
 from relay_d.training.robomimic_config import (
@@ -344,6 +345,9 @@ def build_command(job: TrainJob, run_dir: Path, write: bool = True) -> List[str]
         source = [f"--policy.path={base}", f"--rename_map={json.dumps(rename)}"]
     else:
         source = [f"--policy.type={policy}"]
+    if write:  # the checkpoints' state order and fps, for a checkpoint used where this dataset is not (another PC)
+        run_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ds.path / "meta" / "info.json", run_dir / INFO_COPY)
     return [job.python, "-m", _LEROBOT_MODULE,
             f"--dataset.repo_id=local/{ds.name}", f"--dataset.root={ds.path}",
             *source, "--policy.push_to_hub=false",  # push_to_hub defaults to true
@@ -363,6 +367,8 @@ printf '$ %s\n\n' {quoted}
 trap 'interrupted=1' INT
 {command} 2>&1 | tee -i -a train.log  # -i: Ctrl+C must not kill tee before the training's last output
 code=${{PIPESTATUS[0]}}
+# LeRobot: each checkpoint gets the training dataset's info.json (INFO_COPY: state order, fps) to travel with it
+if [ -f dataset_info.json ]; then for d in output/checkpoints/*/pretrained_model; do [ -d "$d" ] && cp dataset_info.json "$d/"; done; fi
 # robomimic catches its own crash, prints "run failed with error" and returns 0: that is a failure
 if [ "$code" = 0 ] && grep -q "run failed with error" train.log 2>/dev/null; then code=1; fi
 if [ -n "$interrupted" ]; then

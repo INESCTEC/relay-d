@@ -19,6 +19,7 @@ import numpy as np
 
 from relay_d.dispatch.api import InferenceSession
 from relay_d.rl.buffer import state_keys
+from relay_d.rl.config import parse_max_delta
 
 MAX_ROWS = 200_000  # ~1.8 h at 30 Hz: the log between episodes must not grow without end
 
@@ -111,19 +112,24 @@ def main(argv=None):
     p.add_argument("--obs-config", required=True)
     p.add_argument("--action-config", required=True)
     p.add_argument("--actor-dir", required=True, help="where the learner saves actor versions")
-    p.add_argument("--max-delta", type=float, required=True, help="largest correction per action column")
+    p.add_argument("--max-delta", type=parse_max_delta, required=True, help="largest correction per action column")
     p.add_argument("--log-dir", required=True, help="where the episodes' step logs go")
     p.add_argument("--rl-python", default=None, help="Python with torch for the actor (default: the rl environment)")
     p.add_argument("--device", default=None, help="the base policy's torch device (default: the infer_device setting, "
                    "as lfd-inference-node: cuda; on the CPU a camera policy can miss the control rate)")
+    p.add_argument("--state-keys", default=None, help="lerobot only: comma-separated observations that form "
+                   "observation.state, in order (default: read from the dataset the policy was trained on)")
+    p.add_argument("--hz", type=float, default=None, help="control rate (default: the rate the policy was trained at, "
+                   "else the infer_hz setting)")
     p.add_argument("--exit-with-parent", action="store_true")
     args = p.parse_args(argv)
+    state_keys = [k.strip() for k in args.state_keys.split(",")] if args.state_keys else None
     session = ResidualSession(actor_dir=args.actor_dir, max_delta=args.max_delta, log_dir=args.log_dir,
                               rl_python=args.rl_python, checkpoint=args.checkpoint, obs_config=args.obs_config,
-                              action_config=args.action_config, device=args.device)
+                              action_config=args.action_config, device=args.device, state_keys=state_keys)
     try:
         signals_run_the_safe_stop()
-        ok = session.run(parent_pid=os.getppid() if args.exit_with_parent else None)
+        ok = session.run(hz=args.hz, parent_pid=os.getppid() if args.exit_with_parent else None)
     finally:
         session.close()
     return 0 if ok else 1

@@ -383,7 +383,7 @@ Record attempts while the policy runs (with the robot's own session, or `AppAPI`
 
 ```bash
 relay-d-rl report attempts/ demos/                 # success rate per checkpoint, how attempts ended, peak force, odd demos
-relay-d-rl prepare --dataset ds.h5 --checkpoint model.pth    # the policy replayed over a converted (robomimic) dataset
+relay-d-rl prepare --dataset ds.h5 --checkpoint model.pth    # the policy replayed over a converted dataset (robomimic .h5 or LeRobot folder)
 relay-d-rl report demos/ --prepared ds.prepare.h5  # + where the policy disagrees with the demos (per tenth of an episode)
 ```
 
@@ -405,7 +405,8 @@ Step by step, with screenshots: [docs/tutorials/09_residual_rl.md](docs/tutorial
 
 A small **residual actor** adds a correction δ to the imitation policy's action, and SAC learns it from real
 episodes and from the demos.
-- **Bounded:** `|δ| ≤ max_delta` per action column.
+- **Bounded:** `|δ| ≤ max_delta` per action column. Default `auto`: `max_delta_fraction` (0.02) × each column's
+  range in the demos, so every action column gets a limit in its own units.
 - **Starts at exactly 0:** before learning, the robot runs the imitation policy unchanged.
 
 What Relay-D provides (`relay_d.rl`):
@@ -417,6 +418,7 @@ What Relay-D provides (`relay_d.rl`):
 | `relay-d-rl env` | builds `~/.relayd/envs/rl` (torch); or set `python_rl` |
 | `residual_node.py` | the inference process: sends `a_base + δ`, logs every step, and has `/rl/start_episode` / `/rl/end_episode` |
 | `relay-d-rl learn --task task.yaml` | the learner. It pre-trains on the demos (actor 1), then learns from each new episode (half demos, half episodes per batch) and saves a version each time. It runs as a stoppable run (`relay-d-train --folder <folder> --list`), at low CPU priority so the robot's inference keeps its rate, and resumes after a crash |
+| `relay-d-rl success-train <attempts> --camera <key>` | optional success classifier (frozen ResNet18 + logistic regression on the last frame of labelled attempts). Set `reward.success_model` in `task.yaml` and the robot session can propose (or, above `reward.auto_label`, set) the label |
 | `buffer.py` | pairs each actor step with the episode's recording: the actor learns from what the arm **did** (takeovers included), not from what it asked |
 
 **The robot side** is a session that drives `episode.py` with keys, the start pose and the safety stops. For a UR5

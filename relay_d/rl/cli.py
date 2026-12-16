@@ -1,8 +1,9 @@
 """relay-d-rl: analysis before RL (no robot, no RL training yet).
 
   relay-d-rl report attempts/ demos/                    # success rate per checkpoint, how attempts ended, odd demos
-  relay-d-rl prepare --dataset ds.h5 --checkpoint model.pth   # policy replayed over a converted dataset
+  relay-d-rl prepare --dataset ds.h5 --checkpoint model.pth   # policy replayed over a converted dataset (or LeRobot folder)
   relay-d-rl report demos/ --prepared ds.prepare.h5     # ... plus where the policy disagrees with the recordings
+  relay-d-rl success-train attempts/ --camera image_oak_rgb --output success.npz   # label episodes from the camera
   relay-d-rl env [--status]                             # build / check the rl environment (torch, for the actor)
   relay-d-rl learn --task task.yaml                     # start the residual learner (a run: relay-d-train --list)
 
@@ -29,10 +30,20 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--json", action="store_true", help="the report as JSON")
     r.add_argument("--pause", type=float, default=1.0, help="a still stretch longer than this (s) is a pause")
     p = sub.add_parser("prepare", help="replay a policy over a converted dataset")
-    p.add_argument("--dataset", required=True, help="robomimic dataset written by relay-d-convert")
+    p.add_argument("--dataset", required=True, help="dataset written by relay-d-convert: robomimic .h5 or LeRobot folder (the policy's own training "
+                   "dataset is best: same frames, state order read from it)")
     p.add_argument("--checkpoint", required=True, help="robomimic .pth or LeRobot pretrained_model folder")
     p.add_argument("--output", help="default: <dataset>.prepare.h5")
+    p.add_argument("--state-keys", help="lerobot only: comma-separated observations that form observation.state, in "
+                   "order, when the policy's training dataset is not on this PC (else the obs_config order is guessed)")
     p.add_argument("--device", default=None, choices=["cpu", "cuda"], help="torch device (default: the infer_device setting, cuda)")
+    st = sub.add_parser("success-train", help="train the success classifier (last camera frame -> success) from "
+                        "labelled recordings; runs in the rl environment")
+    st.add_argument("paths", nargs="+", help="labelled recordings (.h5) and/or folders, searched recursively")
+    st.add_argument("--camera", required=True, help="the recording's camera group, e.g. image_oak_rgb")
+    st.add_argument("--output", required=True, help="model file (.npz); task.yaml reward.success_model points to it")
+    st.add_argument("--last", type=int, default=3, help="frames per episode from its end")
+    st.add_argument("--device", default="cpu", choices=["cpu", "cuda"])
     learn = sub.add_parser("learn", help="start the residual learner for a task (task.yaml with a residual section)")
     learn.add_argument("--task", required=True)
     learn.add_argument("--device", default=None, choices=["cpu", "cuda"], help="torch device (default: the infer_device setting, cuda)")
@@ -47,6 +58,7 @@ def build_parser() -> argparse.ArgumentParser:
 def learner_command(task, python: str, device: str = "cpu", pretrain: int = 1000, utd: int = 4) -> List[str]:
     """The learner's command for a task: its Python sees Relay-D through PYTHONPATH only (as the policy workers)."""
     import relay_d
+    from relay_d.rl.config import max_delta_arg
 
     r = task.residual
     root = os.path.dirname(os.path.dirname(os.path.abspath(relay_d.__file__)))
@@ -54,7 +66,7 @@ def learner_command(task, python: str, device: str = "cpu", pretrain: int = 1000
     # wait for training (it paused up to 0.7 s while the learner trained without them)
     return ["env", f"PYTHONPATH={root}", "OMP_NUM_THREADS=4", "MKL_NUM_THREADS=4", "OPENBLAS_NUM_THREADS=4",
             "nice", "-n", "10", python, "-m", "relay_d.rl.learner", "--actor-dir", r.path("actors"),
-            "--max-delta", str(r.max_delta), "--online", r.path("episodes"), "--device", device,
+            "--max-delta", max_delta_arg(r.max_delta), "--online", r.path("episodes"), "--device", device,
             "--pretrain", str(pretrain), "--utd", str(utd), "--offline", *r.offline]
 
 
@@ -130,7 +142,7 @@ def _prepare(args) -> int:
 
     try:
         out = prepare.prepare(args.dataset, args.checkpoint, args.output, args.device or default_device(),
-                              progress=print)
+                              progress=print, policy_state_keys=args.state_keys.split(",") if args.state_keys else None)
     except prepare.PrepareError as e:
         print(f"refused: {e}", file=sys.stderr)
         return EXIT_REFUSED
@@ -138,9 +150,23 @@ def _prepare(args) -> int:
     return EXIT_OK
 
 
+def _success_train(args) -> int:
+    """relay_d.rl.success in the rl environment (torch, torchvision), as the learner runs."""
+    import subprocess
+
+    import relay_d
+    from relay_d.training import envsetup
+
+    root = os.path.dirname(os.path.dirname(os.path.abspath(relay_d.__file__)))
+    cmd = [envsetup.python_for("rl"), "-m", "relay_d.rl.success", *args.paths, "--camera", args.camera,
+           "--output", args.output, "--last", str(args.last), "--device", args.device]
+    return subprocess.run(cmd, env={**os.environ, "PYTHONPATH": root}).returncode
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     args = build_parser().parse_args(argv)
-    return {"report": _report, "prepare": _prepare, "env": _env, "learn": _learn}[args.command](args)
+    return {"report": _report, "prepare": _prepare, "env": _env, "learn": _learn,
+            "success-train": _success_train}[args.command](args)
 
 
 if __name__ == "__main__":

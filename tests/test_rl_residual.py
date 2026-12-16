@@ -321,3 +321,30 @@ def test_converted_demos_keep_the_recording_name_not_a_local_path(tmp_path):
     assert conv.convert_multiple_files("robomimic", [str(tmp_path / "rec.h5")], str(tmp_path / "ds.h5"))
     with h5py.File(tmp_path / "ds.h5", "r") as f:
         assert f["data/demo_0"].attrs["source_file"] == "rec.h5"
+
+
+def test_the_residual_node_passes_state_keys_and_rate_on(monkeypatch, tmp_path):
+    """A LeRobot policy trained on another PC: without these the state order and rate fall back to guesses."""
+    from relay_d.dispatch import inference_node
+    from relay_d.rl import residual_node
+
+    seen = {}
+
+    class FakeSession:
+        def __init__(self, **kwargs):
+            seen.update(kwargs)
+
+        def run(self, **kwargs):
+            seen.update(kwargs)
+            return True
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(residual_node, "ResidualSession", FakeSession)
+    monkeypatch.setattr(inference_node, "signals_run_the_safe_stop", lambda: None)
+    assert residual_node.main(["--checkpoint", "c", "--obs-config", "o", "--action-config", "a", "--actor-dir", "d",
+                               "--max-delta", "0.01,4", "--log-dir", str(tmp_path),
+                               "--state-keys", "robot_joint_pos, robot_gripper_pos", "--hz", "30"]) == 0
+    assert seen["state_keys"] == ["robot_joint_pos", "robot_gripper_pos"] and seen["hz"] == 30.0
+    assert seen["max_delta"] == [0.01, 4.0]  # one per action column: rad for a joint, 0..255 units for a gripper
