@@ -1,4 +1,5 @@
-"""What the recordings say, before any RL: success rate per checkpoint, how attempts ended, suspicious demos.
+"""What the recordings say: success rate per checkpoint, how attempts ended, suspicious demos; for RL episodes
+(rl_session) the success rate of the policy alone (delta0) and of each residual actor version, evaluation apart.
 
 Attempts recorded while a policy ran carry their checkpoint in the outcome label's extras (deploy_policy.py --record
 writes it); demos without one (teleoperated demos, corrections) are counted apart. Suspicious demos:
@@ -54,7 +55,10 @@ def _demo_row(path: str, name: str, group: h5py.Group, label: oc.Outcome, pause_
     return {"file": path, "demo": name, "outcome": label.outcome or "unlabelled", "end_reason": label.end_reason,
             "checkpoint": label.extras.get("checkpoint"), "duration_s": round(duration, 2) if duration else None,
             "samples": n, "peak_tcp_force_n": label.extras.get("peak_tcp_force_n"),
-            "safety_events": len(label.extras.get("safety_events") or []), "issues": issues}
+            "safety_events": len(label.extras.get("safety_events") or []), "issues": issues,
+            # RL episodes (rl_session): delta0 = the policy alone; residual episodes carry the actor and exploration
+            "mode": label.extras.get("mode"), "actor_version": label.extras.get("actor_version"),
+            "explore": label.extras.get("explore")}
 
 
 def build(paths: Iterable[str], pause_s: float = 1.0, still: float = 0.002, long_factor: float = 2.0) -> Dict:
@@ -73,7 +77,7 @@ def build(paths: Iterable[str], pause_s: float = 1.0, still: float = 0.002, long
             if r["duration_s"] and r["duration_s"] > limit:
                 r["issues"].append(f"long: {r['duration_s']:.1f} s ({r['duration_s'] / median(ok_durations):.1f}x "
                                    f"the median success)")
-    return {"demos": rows, "by_checkpoint": _by_checkpoint(rows), "unreadable": unreadable,
+    return {"demos": rows, "by_checkpoint": _by_checkpoint(rows), "rl": _by_actor(rows), "unreadable": unreadable,
             "without_checkpoint": _counts([r for r in rows if not r["checkpoint"]])}
 
 
@@ -89,19 +93,38 @@ def _counts(rows: List[Dict]) -> Dict:
     return c
 
 
+def _stats(mine: List[Dict]) -> Dict:
+    c = _counts(mine)
+    labelled = c["total"] - c["unlabelled"]
+    ok = [r["duration_s"] for r in mine if r["outcome"] == oc.SUCCESS and r["duration_s"]]
+    forces = [r["peak_tcp_force_n"] for r in mine if r["peak_tcp_force_n"] is not None]
+    return {**c, "success_rate": round(c[oc.SUCCESS] / labelled, 3) if labelled else None,
+            "mean_success_duration_s": round(sum(ok) / len(ok), 2) if ok else None,
+            "max_peak_tcp_force_n": max(forces) if forces else None,
+            "safety_stops": sum(r["safety_events"] for r in mine)}
+
+
 def _by_checkpoint(rows: List[Dict]) -> Dict[str, Dict]:
-    out = {}
-    for ckpt in sorted({r["checkpoint"] for r in rows if r["checkpoint"]}):
-        mine = [r for r in rows if r["checkpoint"] == ckpt]
-        c = _counts(mine)
-        labelled = c["total"] - c["unlabelled"]
-        ok = [r["duration_s"] for r in mine if r["outcome"] == oc.SUCCESS and r["duration_s"]]
-        forces = [r["peak_tcp_force_n"] for r in mine if r["peak_tcp_force_n"] is not None]
-        out[ckpt] = {**c, "success_rate": round(c[oc.SUCCESS] / labelled, 3) if labelled else None,
-                     "mean_success_duration_s": round(sum(ok) / len(ok), 2) if ok else None,
-                     "max_peak_tcp_force_n": max(forces) if forces else None,
-                     "safety_stops": sum(r["safety_events"] for r in mine)}
-    return out
+    return {ckpt: _stats([r for r in rows if r["checkpoint"] == ckpt])
+            for ckpt in sorted({r["checkpoint"] for r in rows if r["checkpoint"]})}
+
+
+def _by_actor(rows: List[Dict]) -> List[Dict]:
+    """RL episodes per checkpoint: the policy alone (delta0), then each actor version, evaluation (explore false: the
+    number to compare with delta0) before exploring. Episodes without a mode (deploy attempts, demos) are left out."""
+    groups = {}
+    for r in rows:
+        if r["mode"] == "delta0":
+            key = (r["checkpoint"] or "", 0, -1, False)
+        elif r["mode"] == "residual" and r["actor_version"] is not None:
+            key = (r["checkpoint"] or "", 1, int(r["actor_version"]), bool(r["explore"]))
+        else:
+            continue
+        groups.setdefault(key, []).append(r)
+    return [{"checkpoint": ckpt, "mode": "residual" if residual else "delta0",
+             "actor_version": version if residual else None, "explore": explore if residual else None,
+             **_stats(groups[(ckpt, residual, version, explore)])}
+            for ckpt, residual, version, explore in sorted(groups)]
 
 
 def _pct(x: Optional[float]) -> str:
@@ -118,6 +141,13 @@ def format_text(rep: Dict, disagreement: Optional[Dict] = None) -> str:
                          + (f"; successes take {c['mean_success_duration_s']} s" if c["mean_success_duration_s"] else "")
                          + (f"; peak force {c['max_peak_tcp_force_n']} N" if c["max_peak_tcp_force_n"] is not None else "")
                          + (f"; {c['safety_stops']} safety stops" if c["safety_stops"] else ""))
+    if rep.get("rl"):
+        lines.append("RL episodes (evaluation = no exploration: the number to compare with the policy alone)")
+        for g in rep["rl"]:
+            what = ("policy alone (delta0)" if g["mode"] == "delta0" else
+                    f"actor {g['actor_version']}, {'exploring' if g['explore'] else 'EVALUATION'}")
+            lines.append(f"  {_short(g['checkpoint'])} {what}: {g['total']} episodes, {g['success']} success, "
+                         f"{g['failed']} failed, {g['stopped']} stopped -> {_pct(g['success_rate'])}")
     w = rep["without_checkpoint"]
     if w["total"]:
         lines.append(f"Demos without a checkpoint (teleoperated, corrections): {w['total']} "

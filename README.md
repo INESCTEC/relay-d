@@ -382,7 +382,7 @@ Step by step, with screenshots: [docs/tutorials/08_measure.md](docs/tutorials/08
 Record attempts while the policy runs (with the robot's own session, or `AppAPI`) and label them (5.3). Then:
 
 ```bash
-relay-d-rl report attempts/ demos/                 # success rate per checkpoint, how attempts ended, peak force, odd demos
+relay-d-rl report attempts/ demos/                 # success rate per checkpoint (and per RL actor version), how attempts ended, peak force, odd demos
 relay-d-rl prepare --dataset ds.h5 --checkpoint model.pth    # the policy replayed over a converted dataset (robomimic .h5 or LeRobot folder)
 relay-d-rl report demos/ --prepared ds.prepare.h5  # + where the policy disagrees with the demos (per tenth of an episode)
 ```

@@ -67,6 +67,26 @@ def test_success_rate_per_checkpoint(recordings):
     assert rep["without_checkpoint"] == {"total": 3, "success": 2, "failed": 0, "stopped": 0, "unlabelled": 1}
 
 
+def test_rl_episodes_per_actor_version_with_evaluation_apart(tmp_path):
+    ck = "/runs/act/pretrained_model"
+    for i, outcome in enumerate(["success", "failure", "failure"]):  # the policy alone
+        _recording(tmp_path / f"d{i}.h5", label=(outcome,), checkpoint=ck, mode="delta0")
+    _recording(tmp_path / "r1.h5", label=("failure",), checkpoint=ck, mode="residual", actor_version=1, explore=True)
+    _recording(tmp_path / "r2.h5", label=("success",), checkpoint=ck, mode="residual", actor_version=3, explore=True)
+    _recording(tmp_path / "r3.h5", label=("success",), checkpoint=ck, mode="residual", actor_version=3, explore=False)
+    _recording(tmp_path / "r4.h5", label=("failure", "timeout"), checkpoint=ck, mode="residual", actor_version=3,
+               explore=False)
+    _recording(tmp_path / "x.h5", label=("success",), checkpoint=ck)  # a deploy attempt: no mode, not an RL episode
+    rep = report.build([str(tmp_path)])
+    got = [(g["mode"], g["actor_version"], g["explore"], g["total"], g["success_rate"]) for g in rep["rl"]]
+    assert got == [("delta0", None, None, 3, 0.333), ("residual", 1, True, 1, 0.0),
+                   ("residual", 3, False, 2, 0.5),  # a timeout counts as a labelled attempt, as per checkpoint
+                   ("residual", 3, True, 1, 1.0)]
+    assert rep["by_checkpoint"][ck]["total"] == 8  # the per-checkpoint view still mixes them all
+    text = report.format_text(rep)
+    assert "policy alone (delta0): 3 episodes" in text and "actor 3, EVALUATION: 2 episodes" in text
+
+
 def test_suspicious_demos(recordings):
     folder, *_ = recordings
     issues = {r["file"].rsplit("/", 1)[1]: r["issues"] for r in report.build([str(folder)])["demos"]}

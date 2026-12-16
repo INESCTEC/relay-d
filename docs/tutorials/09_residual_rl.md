@@ -133,7 +133,8 @@ relay-d-train --folder rl/ --stop <run>
 
 Each episode uses the newest actor and explores, except every `eval_every`-th, which runs the actor without
 exploration: **watch those**. The label records the actor version. **RL → Report** on the episodes folder (or
-`relay-d-rl report episodes/`) gives the success rate.
+`relay-d-rl report episodes/`) gives the success rate of the policy alone (`delta0`) and of each actor version, its
+evaluation episodes apart from the exploring ones.
 
 ## Robot side
 
